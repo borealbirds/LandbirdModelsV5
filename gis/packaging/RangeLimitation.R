@@ -114,10 +114,16 @@ for(i in 1:nrow(spp)){
   #plot(kde.q)
 
   #8. Remove observations below that
-  dat.thin <- terra::extract(kde.q, vect(dat.thin1), bind=TRUE) |>
-    st_as_sf() |>
-    dplyr::filter(!is.na(kde_value))
-  
+  #manually include everything for CONW, is over restrictive
+  if(spp.i =="CONW"){
+    dat.thin <- terra::extract(kde.q, vect(dat.thin1), bind=TRUE) |>
+      st_as_sf()
+  } else {
+    dat.thin <- terra::extract(kde.q, vect(dat.thin1), bind=TRUE) |>
+      st_as_sf() |>
+      dplyr::filter(!is.na(kde_value))
+  }
+
   # ggplot() +
   #   geom_point(data=dat.thin1, aes(x=lon, y=lat), colour="black") +
   #   geom_point(data=dat.thin, aes(x=lon, y=lat), colour="grey")
