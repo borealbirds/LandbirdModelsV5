@@ -99,7 +99,7 @@ for(i in 1:length(tzs)){
   
   #get sunrise
   visit_s <- getSunlightTimes(data=visit_i, keep=c("sunrise", "nadir")) |> 
-    cbind(visit_i |> dplyr::select(-c(date, lat, lon))) |> 
+    full_join(visit_i) |> 
     mutate(sr = case_when(is.na(sunrise) ~ nadir,
                           !is.na(sunrise) ~ sunrise),
            tssr = as.numeric(difftime(datetime2, sr, units="hours"))) |> 
