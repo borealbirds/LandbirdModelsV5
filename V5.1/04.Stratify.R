@@ -393,9 +393,14 @@ for(i in 1:length(bcrs)){
 #1. Package----
 #rename objects
 #thin out covariate fields for minimizing RAM
+#retain year and method in cov because they are model predictors
 #convert bird object to sparse matrix for minimizing RAM (doesn't save space to do this for other objects because they don't have enough zeros)
 cov <- visit.use |> 
-  dplyr::select(-source, -organization, -project, -sensor, -equipment, -location, -buffer, -lat, -lon, -year, -date, -observer, -duration, -distance, -tssr, -jday, -tagMethod, -method, -country)
+  dplyr::select(-source, -organization, -project, -sensor, -equipment, -location, -buffer, -lat, -lon, -date, -observer, -duration, -distance, -tssr, -jday, -tagMethod, -country)
+
+if(!all(c("id", "year", "method") %in% colnames(cov))){
+  stop("cov must contain id, year, and method.")
+}
 
 visit <- visit.use |> 
   dplyr::select(id, source, organization, project, sensor, tagMethod, method, equipment, location, country, buffer, lat, lon, year, date, observer, duration, distance, tssr, jday) 
