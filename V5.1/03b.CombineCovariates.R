@@ -36,7 +36,7 @@ meth <- readxl::read_excel(
 #A. ASSEMBLE####
 
 #1. Load data----
-load(file.path(root, "Data", "02_NM5.0_data_offsets.Rdata"))
+load(file.path(root, "Data", "02_NM5.1_data_offsets.Rdata"))
 
 #2. Load extracted covariates and bind the Alaska objects----
 

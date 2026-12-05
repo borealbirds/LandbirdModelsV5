@@ -47,7 +47,7 @@ library(usdm) #VIF
 root <- "G:/Shared drives/BAM_NationalModels5"
 
 #3. Load data packages with offsets and covariates----
-load(file.path(root, "data", "03_NM5.0_data_covariates.Rdata"))
+load(file.path(root, "data", "03_NM5.1_data_covariates.Rdata"))
 
 #4. Check and align source IDs----
 source.ids <- list(
@@ -56,86 +56,101 @@ source.ids <- list(
   offsets = offsets$id
 )
 
-for(i in seq_along(source.ids)){
-  if(any(is.na(source.ids[[i]]))){
+for (i in seq_along(source.ids)) {
+  if (any(is.na(source.ids[[i]]))) {
     stop(names(source.ids)[i], " contains missing IDs.")
   }
 
-  if(anyDuplicated(source.ids[[i]]) > 0){
+  if (anyDuplicated(source.ids[[i]]) > 0) {
     stop(names(source.ids)[i], " contains duplicate IDs.")
   }
 }
 
-if(!setequal(as.character(source.ids$visit), as.character(source.ids$bird))){
+if (!setequal(as.character(source.ids$visit), as.character(source.ids$bird))) {
   stop("visit and bird do not contain the same IDs.")
 }
 
-if(!setequal(as.character(source.ids$visit), as.character(source.ids$offsets))){
+if (
+  !setequal(as.character(source.ids$visit), as.character(source.ids$offsets))
+) {
   stop("visit and offsets do not contain the same IDs.")
 }
 
 #Explicitly align bird and offsets to visit before any filtering.
-bird <- bird[match(visit$id, bird$id), , drop=FALSE]
-offsets <- offsets[match(visit$id, offsets$id), , drop=FALSE]
+bird <- bird[match(visit$id, bird$id), , drop = FALSE]
+offsets <- offsets[match(visit$id, offsets$id), , drop = FALSE]
 
-if(!identical(as.character(visit$id), as.character(bird$id)) |
-   !identical(as.character(visit$id), as.character(offsets$id))){
+if (
+  !identical(as.character(visit$id), as.character(bird$id)) |
+    !identical(as.character(visit$id), as.character(offsets$id))
+) {
   stop("Unable to align visit, bird, and offsets by ID.")
 }
 
 rm(source.ids)
 
 #5. Turn off scientific notation---
-options(scipen=99999)
+options(scipen = 99999)
 
 #BCR ATTRIBUTION#####################
 
 #1. Make visit a vector object----
-visit.v <- visit |> 
-  dplyr::select(id, lat, lon) |> 
-  st_as_sf(coords=c("lon", "lat"), crs=4326) |> 
-  st_transform(5072) |> 
+visit.v <- visit |>
+  dplyr::select(id, lat, lon) |>
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) |>
+  st_transform(5072) |>
   vect()
 
 #2. Read in buffered & unbuffered shapefiles----
-bcr <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel_Unbuffered.shp"))
-bcr.buff <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel_Buffered.shp"))
-  
+bcr <- read_sf(file.path(
+  root,
+  "Regions",
+  "BAM_BCR_NationalModel_Unbuffered.shp"
+))
+bcr.buff <- read_sf(file.path(
+  root,
+  "Regions",
+  "BAM_BCR_NationalModel_Buffered.shp"
+))
+
 #3. Set up loop for BCR attribution----
-bcr.df <- data.frame(id=visit$id)
-for(i in 1:nrow(bcr.buff)){
-  
+bcr.df <- data.frame(id = visit$id)
+for (i in 1:nrow(bcr.buff)) {
   #4. Filter bcr shapefile----
-  bcr_buff.i <- bcr.buff |> 
-    dplyr::filter(row_number()==i)
-  bcr.i <- bcr |> 
-    dplyr::filter(subUnit==bcr_buff.i$subUnit,
-                  country==bcr_buff.i$country)
-  
+  bcr_buff.i <- bcr.buff |>
+    dplyr::filter(row_number() == i)
+  bcr.i <- bcr |>
+    dplyr::filter(subUnit == bcr_buff.i$subUnit, country == bcr_buff.i$country)
+
   #5. Convert to raster for fast extraction----
-  r_buff <- rast(ext(bcr_buff.i), resolution=1000, crs=crs(bcr_buff.i))
-  r <- rast(ext(bcr.i), resolution=1000, crs=crs(bcr.i))
-  
-  bcr_buff.r <- rasterize(x=bcr_buff.i, y=r_buff, field="subUnit")
-  bcr.r <- rasterize(x=bcr.i, y=r, field="subUnit")
-  
+  r_buff <- rast(ext(bcr_buff.i), resolution = 1000, crs = crs(bcr_buff.i))
+  r <- rast(ext(bcr.i), resolution = 1000, crs = crs(bcr.i))
+
+  bcr_buff.r <- rasterize(x = bcr_buff.i, y = r_buff, field = "subUnit")
+  bcr.r <- rasterize(x = bcr.i, y = r, field = "subUnit")
+
   #6. Extract raster value----
-  bcr_buff.out <- data.frame(subUnit=extract(x=bcr_buff.r, y=visit.v)[,2]) |> 
+  bcr_buff.out <- data.frame(
+    subUnit = extract(x = bcr_buff.r, y = visit.v)[, 2]
+  ) |>
     mutate(buff = ifelse(!is.na(subUnit), TRUE, FALSE))
-  bcr.out <- data.frame(subUnit=extract(x=bcr.r, y=visit.v)[,2]) |> 
+  bcr.out <- data.frame(subUnit = extract(x = bcr.r, y = visit.v)[, 2]) |>
     mutate(bcr = ifelse(!is.na(subUnit), TRUE, FALSE))
-  
+
   #7. Wrangle to 3 classes: 0 = exclude from model, 1 = use in model, 2 = use in validation
-  bcr.status <- bcr_buff.out |> 
-    mutate(bcr = bcr.out$bcr) |> 
-    mutate(use = case_when(buff==FALSE & bcr==FALSE ~ 0,
-                           bcr==FALSE & buff==TRUE ~ 2,
-                           buff==TRUE ~ 1))
-  
-  bcr.df[,(i+1)] <- bcr.status$use
-  
+  bcr.status <- bcr_buff.out |>
+    mutate(bcr = bcr.out$bcr) |>
+    mutate(
+      use = case_when(
+        buff == FALSE & bcr == FALSE ~ 0,
+        bcr == FALSE & buff == TRUE ~ 2,
+        buff == TRUE ~ 1
+      )
+    )
+
+  bcr.df[, (i + 1)] <- bcr.status$use
+
   print(paste0("Finished bcr ", i, " of ", nrow(bcr.buff)))
-  
 }
 
 colnames(bcr.df) <- c("id", paste0(bcr$country, bcr$subUnit))
@@ -156,58 +171,76 @@ minday <- 152 #June 1
 maxday <- 196 #July 15
 
 #2. Remove points outside study area
-bcr.in <- bcr.df |> 
-  dplyr::filter(rowSums(across(-id)) > 0) |> 
+bcr.in <- bcr.df |>
+  dplyr::filter(rowSums(across(-id)) > 0) |>
   mutate(id = as.integer(id))
 
 #3. Filter visits----
-visit.use <- visit |> 
-  dplyr::filter(id %in% bcr.in$id,
-                year >= minyear,
-                tssr >= mintssr,
-                tssr <= maxtssr,
-                jday >= minday,
-                jday <= maxday,
-                duration > 0)
+visit.use <- visit |>
+  dplyr::filter(
+    id %in% bcr.in$id,
+    year >= minyear,
+    tssr >= mintssr,
+    tssr <= maxtssr,
+    jday >= minday,
+    jday <= maxday,
+    duration > 0
+  )
 
 #4. Filter and order offset, bird, and bcr objects by remaining visits----
-offsets.use <- offsets[match(visit.use$id, offsets$id), , drop=FALSE]
+offsets.use <- offsets[match(visit.use$id, offsets$id), , drop = FALSE]
 
-bird.use <- bird[match(visit.use$id, bird$id), , drop=FALSE]
+bird.use <- bird[match(visit.use$id, bird$id), , drop = FALSE]
 
-bcr.use <- bcr.in[match(visit.use$id, bcr.in$id), , drop=FALSE]
+bcr.use <- bcr.in[match(visit.use$id, bcr.in$id), , drop = FALSE]
 
-if(any(is.na(offsets.use$id)) |
-   any(is.na(bird.use$id)) |
-   any(is.na(bcr.use$id))){
+if (
+  any(is.na(offsets.use$id)) |
+    any(is.na(bird.use$id)) |
+    any(is.na(bcr.use$id))
+) {
   stop("At least one filtered visit ID is missing from offsets, bird, or bcr.")
 }
 
-if(!identical(as.character(visit.use$id), as.character(offsets.use$id)) |
-   !identical(as.character(visit.use$id), as.character(bird.use$id)) |
-   !identical(as.character(visit.use$id), as.character(bcr.use$id))){
-  stop("Filtered visit, offsets, bird, and bcr objects are not in the same ID order.")
+if (
+  !identical(as.character(visit.use$id), as.character(offsets.use$id)) |
+    !identical(as.character(visit.use$id), as.character(bird.use$id)) |
+    !identical(as.character(visit.use$id), as.character(bcr.use$id))
+) {
+  stop(
+    "Filtered visit, offsets, bird, and bcr objects are not in the same ID order."
+  )
 }
 
 #SAMPLE SIZE CHECK##############
 
 #1. Summarize subunit sample sizes----
-bcr.n <- data.frame(bcr = unique(colnames(bcr.use)[-1]),
-                    n = colSums(bcr.use[-1]>0)) |> 
+bcr.n <- data.frame(
+  bcr = unique(colnames(bcr.use)[-1]),
+  n = colSums(bcr.use[-1] > 0)
+) |>
   arrange(n)
 
-write.csv(bcr.n, file.path(root, "Regions", "SubUnitSampleSizes.csv"), row.names=FALSE)
+write.csv(
+  bcr.n,
+  file.path(root, "Regions", "SubUnitSampleSizes.csv"),
+  row.names = FALSE
+)
 
 #2. Plot sample sizes----
-bcr.sf <- bcr.buff |> 
-  mutate(bcr = paste0(country, subUnit)) |> 
+bcr.sf <- bcr.buff |>
+  mutate(bcr = paste0(country, subUnit)) |>
   left_join(bcr.n)
 
 ggplot(bcr.sf) +
-  geom_sf(aes(group=bcr, fill=log(n))) +
+  geom_sf(aes(group = bcr, fill = log(n))) +
   scale_fill_viridis_c()
 
-ggsave(filename=file.path(root, "Figures", "SubUnitSampleSizes.jpeg"), width = 8, height = 4)
+ggsave(
+  filename = file.path(root, "Figures", "SubUnitSampleSizes.jpeg"),
+  width = 8,
+  height = 4
+)
 
 #BOOTSTRAP THINNING##############
 
@@ -215,9 +248,9 @@ ggsave(filename=file.path(root, "Figures", "SubUnitSampleSizes.jpeg"), width = 8
 bcrs <- sort(unique(colnames(bcr.use)[-1]))
 
 #2. Create grid for thinning----
-grid <- dgconstruct(spacing = 2.5, metric=TRUE)
+grid <- dgconstruct(spacing = 2.5, metric = TRUE)
 
-visit.grid <- visit.use |> 
+visit.grid <- visit.use |>
   mutate(cell = dgGEO_to_SEQNUM(grid, lon, lat)$seqnum)
 
 length(unique(visit.grid$cell))
@@ -227,28 +260,25 @@ boots <- 32
 
 #4. Make the bootstrap list ----
 #Choose one sample id for each unique grid cell & year ----
-for(i in 1:boots){
-  
+for (i in 1:boots) {
   set.seed(i)
-  
-  boot.i <- visit.grid |> 
-    dplyr::select(id, year, cell) |> 
-    group_by(year, cell) |> 
-    mutate(rowid = row_number(),
-           use = sample(1:max(rowid), 1)) |> 
-    ungroup() |> 
-    dplyr::filter(rowid==use) |> 
-    dplyr::select(cell, year, id) |> 
+
+  boot.i <- visit.grid |>
+    dplyr::select(id, year, cell) |>
+    group_by(year, cell) |>
+    mutate(rowid = row_number(), use = sample(1:max(rowid), 1)) |>
+    ungroup() |>
+    dplyr::filter(rowid == use) |>
+    dplyr::select(cell, year, id) |>
     arrange(cell, year)
-  
-  if(i==1){
+
+  if (i == 1) {
     bootlist <- boot.i
   } else {
-    bootlist[,i+2] <- boot.i$id
+    bootlist[, i + 2] <- boot.i$id
   }
-  
-  cat(i, "    ")
 
+  cat(i, "    ")
 }
 
 #5. Fix column names ----
@@ -260,22 +290,23 @@ colnames(bootlist) <- c("cell", "year", paste0("b", seq(1:boots)))
 nmin <- 30
 
 #2. Set up loop----
-birdlist <- data.frame(bcr=bcrs)
+birdlist <- data.frame(bcr = bcrs)
 
-for(i in 1:length(bcrs)){
-  
+for (i in 1:length(bcrs)) {
   #3. Filter bird data by BCR & bootstrap 1----
-  bird.i <- bcr.use[,c("id", bcrs[i])] |>
+  bird.i <- bcr.use[, c("id", bcrs[i])] |>
     data.table::setnames(c("id", "use")) |>
-    dplyr::filter(use > 0) |> 
-    dplyr::select(-use) |> 
-    left_join(bird.use, by="id") |> 
-    dplyr::filter(id %in% bootlist$b1) |> 
+    dplyr::filter(use > 0) |>
+    dplyr::select(-use) |>
+    left_join(bird.use, by = "id") |>
+    dplyr::filter(id %in% bootlist$b1) |>
     dplyr::select(all_of(colnames(offsets)))
-  
+
   #4. Determine whether exceeds threshold----
-  birdlist[i,c(2:ncol(bird.i))] <- sapply(bird.i[2:ncol(bird.i)], function(x) sum(x > 0, na.rm=TRUE)) > nmin
-  
+  birdlist[i, c(2:ncol(bird.i))] <- sapply(bird.i[2:ncol(bird.i)], function(x) {
+    sum(x > 0, na.rm = TRUE)
+  }) >
+    nmin
 }
 
 #5. Rename columns with bird ID----
@@ -284,108 +315,142 @@ colnames(birdlist) <- c("bcr", colnames(offsets[2:ncol(offsets)]))
 #F. COVARIATE LOOKUP TABLE###############
 
 #1. Get extraction methods lookup table----
-meth <- readxl::read_excel(file.path(root, "NationalModels_V5_VariableList.xlsx"), sheet = "ExtractionLookup") |> 
-  dplyr::filter(Use==1)
+meth <- readxl::read_excel(
+  file.path(root, "NationalModels_V5_VariableList.xlsx"),
+  sheet = "ExtractionLookup"
+) |>
+  dplyr::filter(Use == 1)
 
 #2. Set up dataframe for variables that are global---
-meth.global <- meth |> 
-  dplyr::filter(Global==1)
+meth.global <- meth |>
+  dplyr::filter(Global == 1)
 
-cov.global <- expand.grid(bcr=bcrs, cov = meth.global$Label) |> 
-  mutate(val = TRUE) |> 
-  pivot_wider(names_from=cov, values_from=val)
+cov.global <- expand.grid(bcr = bcrs, cov = meth.global$Label) |>
+  mutate(val = TRUE) |>
+  pivot_wider(names_from = cov, values_from = val)
 
 #3. Set up dataframe for variables that are in Canada----
-meth.can <- meth |> 
-  dplyr::filter(Canada==1)
+meth.can <- meth |>
+  dplyr::filter(Canada == 1)
 
-cov.can <- expand.grid(bcr=bcrs, cov = meth.can$Label) |> 
-  mutate(val = TRUE) |> 
-  pivot_wider(names_from=cov, values_from=val)
+cov.can <- expand.grid(bcr = bcrs, cov = meth.can$Label) |>
+  mutate(val = TRUE) |>
+  pivot_wider(names_from = cov, values_from = val)
 cov.can[str_detect(bcrs, "usa"), -1] <- FALSE
 
 #4. Set up dataframe for variables that are in US----
-meth.us <- meth |> 
-  dplyr::filter(US==1)
+meth.us <- meth |>
+  dplyr::filter(US == 1)
 
-cov.us <- expand.grid(bcr=bcrs, cov = unique(meth.us$Label)) |> 
-  mutate(val = TRUE) |> 
-  pivot_wider(names_from=cov, values_from=val)
+cov.us <- expand.grid(bcr = bcrs, cov = unique(meth.us$Label)) |>
+  mutate(val = TRUE) |>
+  pivot_wider(names_from = cov, values_from = val)
 cov.us[str_detect(bcrs, "can"), -1] <- FALSE
 
 #5. Set up dataframe for variables that are in Alaska----
-meth.ak <- meth |> 
-  dplyr::filter(US_AK==1)
+meth.ak <- meth |>
+  dplyr::filter(US_AK == 1)
 
-cov.ak <- expand.grid(bcr=bcrs, cov = meth.ak$Label) |> 
-  mutate(val = TRUE) |> 
-  pivot_wider(names_from=cov, values_from=val)
+cov.ak <- expand.grid(bcr = bcrs, cov = meth.ak$Label) |>
+  mutate(val = TRUE) |>
+  pivot_wider(names_from = cov, values_from = val)
 cov.ak[str_detect(bcrs, "can"), -1] <- FALSE
-cov.ak[!(bcrs %in% c("usa2", "usa41423", "usa5", "usa43", "usa40")),-1] <- FALSE
+cov.ak[
+  !(bcrs %in% c("usa2", "usa41423", "usa5", "usa43", "usa40")),
+  -1
+] <- FALSE
 
 #6. Set up dataframe for variables that are in CONUS----
-meth.conus <- meth |> 
-  dplyr::filter(US_CONUS==1)
+meth.conus <- meth |>
+  dplyr::filter(US_CONUS == 1)
 
-cov.conus <- expand.grid(bcr=bcrs, cov = meth.conus$Label) |> 
-  mutate(val = TRUE) |> 
-  pivot_wider(names_from=cov, values_from=val)
+cov.conus <- expand.grid(bcr = bcrs, cov = meth.conus$Label) |>
+  mutate(val = TRUE) |>
+  pivot_wider(names_from = cov, values_from = val)
 cov.conus[str_detect(bcrs, "can"), -1] <- FALSE
-cov.conus[bcrs %in% c("usa2", "usa41423", "usa5", "usa43", "usa40"),-1] <- FALSE
+cov.conus[
+  bcrs %in% c("usa2", "usa41423", "usa5", "usa43", "usa40"),
+  -1
+] <- FALSE
 
 #7. Set up VLCE dataframe----
-meth.vlce <- meth |> 
-  dplyr::filter(Label=="VLCE_1km")
+meth.vlce <- meth |>
+  dplyr::filter(Label == "VLCE_1km")
 
-cov.vlce <- expand.grid(bcr=bcrs, cov = meth.vlce$Label) |> 
-  mutate(val = TRUE) |> 
-  pivot_wider(names_from=cov, values_from=val)
+cov.vlce <- expand.grid(bcr = bcrs, cov = meth.vlce$Label) |>
+  mutate(val = TRUE) |>
+  pivot_wider(names_from = cov, values_from = val)
 cov.vlce[str_detect(bcrs, "usa"), -1] <- FALSE
 cov.vlce[bcrs %in% c("can11"), -1] <- FALSE
 
 #8. Put all together----
-covlist.in <- cbind(cov.global, cov.can[,-1], cov.us[,-1], cov.ak[,-1], cov.conus[,-1], cov.vlce[,-1])
+covlist.in <- cbind(
+  cov.global,
+  cov.can[, -1],
+  cov.us[, -1],
+  cov.ak[, -1],
+  cov.conus[, -1],
+  cov.vlce[, -1]
+)
 rownames(covlist.in) <- covlist.in$bcr
 
 #9. Set up bcr loop----
 covlist <- covlist.in
 vif <- list()
-for(i in 1:length(bcrs)){
-  
+for (i in 1:length(bcrs)) {
   #10. Filter data to BCR----
-  visit.i <- bcr.use[,c("id", bcrs[i])] |>
+  visit.i <- bcr.use[, c("id", bcrs[i])] |>
     data.table::setnames(c("id", "use")) |>
-    dplyr::filter(use > 0) |> 
-    dplyr::select(-use) |> 
-    left_join(visit.use, by="id")
-  
+    dplyr::filter(use > 0) |>
+    dplyr::select(-use) |>
+    left_join(visit.use, by = "id")
+
   #11. Get covariate list for this BCR-----
-  covlist.i <- covlist.in |> 
-    dplyr::filter(bcr==bcrs[i]) |> 
-    pivot_longer(-bcr, names_to="cov", values_to="use") |> 
-    dplyr::filter(use==TRUE)
+  covlist.i <- covlist.in |>
+    dplyr::filter(bcr == bcrs[i]) |>
+    pivot_longer(-bcr, names_to = "cov", values_to = "use") |>
+    dplyr::filter(use == TRUE)
 
   #12. Get the covariates for bootstrap 1----
   #Drop factors, use them always
-  cov.i <- visit.i |> 
-    dplyr::filter(id %in% bootlist$b1) |> 
-    dplyr::select(all_of(covlist.i$cov)) |> 
-    select_if(is.numeric) |> 
+  cov.i <- visit.i |>
+    dplyr::filter(id %in% bootlist$b1) |>
+    dplyr::select(all_of(covlist.i$cov)) |>
+    select_if(is.numeric) |>
     data.frame()
-  
+
   #14. Run VIF----
   #Keep height,road, and alan variables for all BCRs as well as % deciduous and % coniferous for Canada (SCANFI) to allow consistent interpretation of models across BCRs
-  vif.i <- vifstep(cov.i, th=10, keep=c("SCANFIheight_1km", "SCANFIheight_5x5", "SCANFIprcC_1km", "SCANFIprcC_5x5", "SCANFIprcD_1km", "SCANFIprcD_5x5", "LFheigth_1km", "LFheigth_5x5", "ETHheight_1km", "ETHheight_5x5", "canroad_1km", "canroad_5x5", "usaroad_1km", "usaroad_5x5", "CCNL_1km"))
-  
+  vif.i <- vifstep(
+    cov.i,
+    th = 10,
+    keep = c(
+      "SCANFIheight_1km",
+      "SCANFIheight_5x5",
+      "SCANFIprcC_1km",
+      "SCANFIprcC_5x5",
+      "SCANFIprcD_1km",
+      "SCANFIprcD_5x5",
+      "LFheigth_1km",
+      "LFheigth_5x5",
+      "ETHheight_1km",
+      "ETHheight_5x5",
+      "canroad_1km",
+      "canroad_5x5",
+      "usaroad_1km",
+      "usaroad_5x5",
+      "CCNL_1km"
+    )
+  )
+
   #15. Update covariate list----
   covlist[bcrs[i], vif.i@excluded] <- FALSE
-  
+
   #16. Save the vif info to look at later----
   vif[[i]] <- vif.i
-  save(vif, file=file.path(root, "data", "Covariates", "VIF.Rdata"))
-  
+  save(vif, file = file.path(root, "data", "Covariates", "VIF.Rdata"))
+
   print(paste0("Finished BCR ", i, " of ", length(bcrs)))
-  
 }
 
 #SAVE#####
@@ -395,20 +460,59 @@ for(i in 1:length(bcrs)){
 #thin out covariate fields for minimizing RAM
 #retain year and method in cov because they are model predictors
 #convert bird object to sparse matrix for minimizing RAM (doesn't save space to do this for other objects because they don't have enough zeros)
-cov <- visit.use |> 
-  dplyr::select(-source, -organization, -project, -sensor, -equipment, -location, -buffer, -lat, -lon, -date, -observer, -duration, -distance, -tssr, -jday, -tagMethod, -country)
+cov <- visit.use |>
+  dplyr::select(
+    -source,
+    -organization,
+    -project,
+    -sensor,
+    -equipment,
+    -location,
+    -buffer,
+    -lat,
+    -lon,
+    -date,
+    -observer,
+    -duration,
+    -distance,
+    -tssr,
+    -jday,
+    -tagMethod,
+    -country
+  )
 
-if(!all(c("id", "year", "method") %in% colnames(cov))){
+if (!all(c("id", "year", "method") %in% colnames(cov))) {
   stop("cov must contain id, year, and method.")
 }
 
-visit <- visit.use |> 
-  dplyr::select(id, source, organization, project, sensor, tagMethod, method, equipment, location, country, buffer, lat, lon, year, date, observer, duration, distance, tssr, jday) 
+visit <- visit.use |>
+  dplyr::select(
+    id,
+    source,
+    organization,
+    project,
+    sensor,
+    tagMethod,
+    method,
+    equipment,
+    location,
+    country,
+    buffer,
+    lat,
+    lon,
+    year,
+    date,
+    observer,
+    duration,
+    distance,
+    tssr,
+    jday
+  )
 
-bird <- bird.use |> 
-  dplyr::select(all_of(colnames(offsets.use))) |> 
-  column_to_rownames("id") |> 
-  as.matrix() |> 
+bird <- bird.use |>
+  dplyr::select(all_of(colnames(offsets.use))) |>
+  column_to_rownames("id") |>
+  as.matrix() |>
   as("dgCMatrix")
 
 offsets <- offsets.use
@@ -423,17 +527,23 @@ final.ids <- list(
   bcrlist = as.character(bcrlist$id)
 )
 
-for(i in seq_along(final.ids)){
-  if(is.null(final.ids[[i]]) | any(is.na(final.ids[[i]]))){
+for (i in seq_along(final.ids)) {
+  if (is.null(final.ids[[i]]) | any(is.na(final.ids[[i]]))) {
     stop(names(final.ids)[i], " is missing IDs in the final model object.")
   }
 
-  if(anyDuplicated(final.ids[[i]]) > 0){
-    stop(names(final.ids)[i], " contains duplicate IDs in the final model object.")
+  if (anyDuplicated(final.ids[[i]]) > 0) {
+    stop(
+      names(final.ids)[i],
+      " contains duplicate IDs in the final model object."
+    )
   }
 
-  if(!identical(final.ids$visit, final.ids[[i]])){
-    stop(names(final.ids)[i], " is not in the same ID order as visit in the final model object.")
+  if (!identical(final.ids$visit, final.ids[[i]])) {
+    stop(
+      names(final.ids)[i],
+      " is not in the same ID order as visit in the final model object."
+    )
   }
 }
 
@@ -442,14 +552,23 @@ rm(final.ids)
 #3. Some checks ----
 
 #Site IDs
-sites <- bcrlist |> 
-  pivot_longer(-id, names_to="bcr", values_to="use") |> 
-  dplyr::filter(use==TRUE) |> 
+sites <- bcrlist |>
+  pivot_longer(-id, names_to = "bcr", values_to = "use") |>
+  dplyr::filter(use == TRUE) |>
   left_join(visit |> dplyr::select(id, lat, lon))
 
 ggplot(sites |> sample_n(100000)) +
-  geom_point(aes(x=lon, y=lat, colour=bcr))
+  geom_point(aes(x = lon, y = lat, colour = bcr))
 
 #4. Save----
-save(visit, cov, bird, offsets, covlist, birdlist, bcrlist, bootlist, file=file.path(root, "Data", "04_NM5.1_data_stratify.Rdata"))
-
+save(
+  visit,
+  cov,
+  bird,
+  offsets,
+  covlist,
+  birdlist,
+  bcrlist,
+  bootlist,
+  file = file.path(root, "Data", "04_NM5.1_data_stratify.Rdata")
+)
