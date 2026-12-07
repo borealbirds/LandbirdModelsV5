@@ -16,7 +16,7 @@
 
 # 4) Each averaged raster is also masked by water bodies, given that we are modelling landbirds.
 
-# This script also transforms from 5072 to 3978 due to changes in projection decisions part way through the modelling process. Future versions will not require this step because they should use 3978 from the onset.
+# This script also transforms from 5072 to 102001 due to changes in projection decisions part way through the modelling process. Future versions will not require this step because they should use 102001 from the onset.
 
 #PREAMBLE############################
 
@@ -47,12 +47,15 @@ if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
 #6. Get the water layer----
 print("* Getting water layer *")
-water_ca <- read_sf(file.path(root, "gis", "WaterMask_Canada.shp"))
-water_us <- read_sf(file.path(root, "gis", "WaterMask_US.shp"))
+water_ca <- read_sf(file.path(root, "gis", "WaterMask_Canada.shp")) |> 
+  st_transform("ESRI:102001")
+water_us <- read_sf(file.path(root, "gis", "WaterMask_US.shp")) |> 
+  st_transform("ESRI:102001")
 
 #7. Subunit polygons----
 print("* Getting bcrs *")
-bcr.country <- read_sf(file.path(root, "gis", "Subregions_Mosaics_EPSG3978.shp"))
+bcr.country <- read_sf(file.path(root, "gis", "Subregions_Mosaics_EPSG3978.shp")) |> 
+  st_transform("ESRI:102001")
 
 #8. Load packages on clusters----
 print("* Loading packages on workers *")
@@ -62,7 +65,7 @@ tmpcl <- clusterEvalQ(cl, library(terra))
 
 #9. Data limit mask ----
 limit <- read_sf(file.path(root, "gis", "DataLimitationsMask.shp")) |> 
-  st_transform(3978)
+  st_transform("ESRI:102001")
 
 #10. Truncation values ----
 load(file.path(root, "data", "SpeciesPredictionTruncationValues.Rdata"))
@@ -109,7 +112,7 @@ brt_truncate <- function(i){
   
   #4. Read in the predictions----
   rast.i <- try(rast(files.i$predpath) |> 
-                  terra::project("EPSG:3978", res=1000))
+                  terra::project("ESRI:102001", res=1000))
   
   if(inherits(rast.i, "try-error")){return(NULL)}
   
@@ -134,7 +137,8 @@ brt_truncate <- function(i){
   rm(truncate.i)
   
   #7. Mask outside range----
-  range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif"))) |>
+  range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif"))) |> 
+    terra::project("ESRI:102001", res=1000) |> 
     resample(truncate2.i)
   
   mask.i <- truncate2.i * range.i
@@ -188,7 +192,8 @@ done <- data.frame(file = list.files(file.path(root, "output", "10_truncated"), 
 #remove species that we are omitting for now
 loop <- sampled |> 
   anti_join(done) |> 
-  arrange(-year, spp, bcr)
+  arrange(-year, spp, bcr) |> 
+  dplyr::filter(!bcr %in% c("Alaska", "Canada", "Lower48"))
 
 #4. Shut down if nothing left to do----
 if(nrow(loop)==0){
