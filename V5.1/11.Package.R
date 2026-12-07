@@ -76,7 +76,7 @@ brt_package <- function(i) {
   #4. Read in the predictions----
   rast.i <- try(rast(file.path(
     root,
-    "output",
+    "output", "5.1",
     "10_truncated",
     spp.i,
     bcr.i,
@@ -96,7 +96,7 @@ brt_package <- function(i) {
   #12. Read in the sampling distance layers----
   sample.i <- try(rast(file.path(
     root,
-    "output",
+    "output", "5.1",
     "09_sampling",
     spp.i,
     paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
@@ -131,12 +131,12 @@ brt_package <- function(i) {
   attr(out.i, "year") <- year.i
 
   #17. Make folders as needed-----
-  if (!(file.exists(file.path(root, "output", "11_packaged", spp.i)))) {
-    dir.create(file.path(root, "output", "11_packaged", spp.i))
+  if (!(file.exists(file.path(root, "output", "5.1", "11_packaged", spp.i)))) {
+    dir.create(file.path(root, "output", "5.1", "11_packaged", spp.i))
   }
 
-  if (!(file.exists(file.path(root, "output", "11_packaged", spp.i, bcr.i)))) {
-    dir.create(file.path(root, "output", "11_packaged", spp.i, bcr.i))
+  if (!(file.exists(file.path(root, "output", "5.1", "11_packaged", spp.i, bcr.i)))) {
+    dir.create(file.path(root, "output", "5.1", "11_packaged", spp.i, bcr.i))
   }
 
   #1.8 Save----
@@ -144,7 +144,7 @@ brt_package <- function(i) {
     out.i,
     filename = file.path(
       root,
-      "output",
+      "output", "5.1",
       "11_packaged",
       spp.i,
       bcr.i,
@@ -161,7 +161,7 @@ brt_package <- function(i) {
 #1. Get the list of sampling layers----
 sampled <- data.frame(
   file = list.files(
-    file.path(root, "output", "09_sampling"),
+    file.path(root, "output", "5.1", "09_sampling"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -173,7 +173,7 @@ sampled <- data.frame(
   ) |>
   mutate(
     year = as.numeric(year),
-    path = file.path(root, "output", "09_sampling", file)
+    path = file.path(root, "output", "5.1", "09_sampling", file)
   ) |>
   dplyr::filter(year != 1985) |>
   dplyr::select(-filetype, -file, -spf)
@@ -181,7 +181,7 @@ sampled <- data.frame(
 #2. Get the list of truncated models ----
 truncated <- data.frame(
   file = list.files(
-    file.path(root, "output", "10_truncated"),
+    file.path(root, "output", "5.1", "10_truncated"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -197,7 +197,7 @@ truncated <- data.frame(
 #2. Check which have been run----
 done <- data.frame(
   file = list.files(
-    file.path(root, "output", "11_packaged"),
+    file.path(root, "output", "5.1", "11_packaged"),
     pattern = "*.tif",
     recursive = TRUE
   )

@@ -57,7 +57,7 @@ for(i in 1:length(years)){
   Extrapolation <- Overlay
   Extrapolation[Extrapolation < 1] <- 0
   Extrapolation[Extrapolation > 0] <- 1
-  # writeRaster(Extrapolation, file.path(root, "output", "mosaics", "extrapolation", paste0(spp.i, "_", boot.i, "_", year.i, ".tif")), overwrite=T)
+  # writeRaster(Extrapolation, file.path(root, "output", "5.0", "mosaics", "extrapolation", paste0(spp.i, "_", boot.i, "_", year.i, ".tif")), overwrite=T)
   
   #10. Produce correction raster----
   Correction <- Overlay
@@ -65,7 +65,7 @@ for(i in 1:length(years)){
   Correction[Correction>0] <- 1 #flag areas where non-extrapolated predictions exist in any layer
   
   #8. Save
-  writeRaster(Extrap.mn, file.path(root, "output", "10_packaged", "extrapolation", paste0("Extrapolation_", years[i], ".tif")), overwrite=T)
+  writeRaster(Extrap.mn, file.path(root, "output", "5.0", "10_packaged", "extrapolation", paste0("Extrapolation_", years[i], ".tif")), overwrite=T)
   
   cat(i, "  ")
   

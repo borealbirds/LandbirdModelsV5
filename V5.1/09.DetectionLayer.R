@@ -156,12 +156,12 @@ brt_sampling <- function(i){
   stopifnot(all(abs(origin(rast.out) - template.origin) < 0.0001))
   
   #16. Save raster----
-  if(!(file.exists(file.path(root, "output", "09_sampling", spp.i)))){
-    dir.create(file.path(root, "output", "09_sampling", spp.i))
+  if(!(file.exists(file.path(root, "output", "5.1", "09_sampling", spp.i)))){
+    dir.create(file.path(root, "output", "5.1", "09_sampling", spp.i))
   }
   
   writeRaster(rast.out,
-              filename = file.path(root, "output", "09_sampling", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
+              filename = file.path(root, "output", "5.1", "09_sampling", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
               overwrite=TRUE,
               datatype="FLT4S",
               gdal=c("COMPRESS=DEFLATE"))
@@ -171,13 +171,13 @@ brt_sampling <- function(i){
 #INVENTORY#########
 
 #1. Get list of sets that have been mosaiced----
-mosaiced <- data.frame(file = list.files(file.path(root, "output", "08_mosaics"), pattern="*.tif", recursive=TRUE)) |> 
+mosaiced <- data.frame(file = list.files(file.path(root, "output", "5.1", "08_mosaics"), pattern="*.tif", recursive=TRUE)) |> 
   separate(file, into=c("region", "sppfolder", "spp", "year", "filetype"), remove=FALSE) |>  
   mutate(year = as.numeric(year)) |> 
   dplyr::select(-sppfolder, -filetype)
 
 #2. Get the individual models ----
-predicted <- data.frame(file = list.files(file.path(root, "output", "07_predictions"), pattern="*.tif", recursive=TRUE)) |> 
+predicted <- data.frame(file = list.files(file.path(root, "output", "5.1", "07_predictions"), pattern="*.tif", recursive=TRUE)) |> 
   separate(file, into=c("sppfolder", "spp",  "region", "year", "filetype"), remove=FALSE) |>  
   mutate(year = as.numeric(year)) |> 
   dplyr::select(-sppfolder, -filetype)
@@ -186,7 +186,7 @@ predicted <- data.frame(file = list.files(file.path(root, "output", "07_predicti
 todo <- rbind(mosaiced, predicted)
 
 #4. Check which have been run----
-done <- data.frame(file.mean = list.files(file.path(root, "output", "09_sampling"), pattern="*.tif", recursive=TRUE)) |> 
+done <- data.frame(file.mean = list.files(file.path(root, "output", "5.1", "09_sampling"), pattern="*.tif", recursive=TRUE)) |> 
   separate(file.mean, into=c("sppfolder", "spp", "region", "year", "filetype"), remove=FALSE) |> 
   mutate(year = as.numeric(year))
 

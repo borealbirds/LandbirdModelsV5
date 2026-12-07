@@ -26,7 +26,7 @@ library(parallel) #parallelize
 #2. Set root path----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-summary_output <- file.path(root, "output", "14_summary")
+summary_output <- file.path(root, "output", "5.1", "14_summary")
 dir.create(summary_output, recursive = TRUE, showWarnings = FALSE)
 
 #3. Restrict scientific notation----
@@ -51,7 +51,7 @@ species.wt <- read.csv(file.path(root, "data", "lookups", "lu_species.csv")) |>
 #2. Get list of packaged species----
 packaged <- data.frame(
   file = list.files(
-    file.path(root, "output", "11_packaged"),
+    file.path(root, "output", "5.1", "11_packaged"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -67,7 +67,7 @@ packaged <- data.frame(
 #3. Get list of validatd species----
 validated <- data.frame(
   file = list.files(
-    file.path(root, "output", "12_validation"),
+    file.path(root, "output", "5.1", "12_validation"),
     pattern = ".Rdata"
   )
 ) |>
@@ -268,7 +268,7 @@ variables <- read.csv(file.path(
 #1. Load native, bootstrap-level predictor importance----
 importance_path <- file.path(
   root,
-  "output",
+  "output", "5.1",
   "13_predictor_importance",
   "bam_predictor_boot_v5.rda"
 )
@@ -393,7 +393,7 @@ for (i in 1:nrow(spp)) {
   species.i <- spp$spp[i]
 
   #2. Load validation output ----
-  load(file.path(root, "output", "12_validation", paste0(species.i, ".Rdata")))
+  load(file.path(root, "output", "5.1", "12_validation", paste0(species.i, ".Rdata")))
 
   #4. Summarize----
   eval.out[[i]] <- rbindlist(eval, use.names = TRUE, idcol = "region") |>
@@ -442,7 +442,7 @@ validation <- rbindlist(eval.out, fill = TRUE) |>
 
 #1. Set up the function ----
 pop_sum <- function(i) {
-  t <- rast(file.path(root, "output", "10_truncated", todo_i$file[i]))
+  t <- rast(file.path(root, "output", "5.1", "10_truncated", todo_i$file[i]))
 
   #estimate population
   abun <- global(t * 1 * 100, sum, na.rm = TRUE)[, 1]
@@ -468,7 +468,7 @@ pop_sum <- function(i) {
 
 #3. List of models to run ----
 trunc <- data.frame(
-  file = list.files(file.path(root, "output", "10_truncated"), recursive = TRUE)
+  file = list.files(file.path(root, "output", "5.1", "10_truncated"), recursive = TRUE)
 ) |>
   separate(
     file,

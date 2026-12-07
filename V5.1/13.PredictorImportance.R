@@ -22,8 +22,8 @@ library(parallel)
 
 #2. Set paths----
 root <- "G:/Shared drives/BAM_NationalModels5"
-input <- file.path(root, "output", "06_bootstraps")
-output <- file.path(root, "output", "13_predictor_importance")
+input <- file.path(root, "output", "5.1", "06_bootstraps")
+output <- file.path(root, "output", "5.1", "13_predictor_importance")
 output_file <- file.path(
   output,
   "bam_predictor_boot_v5.rda"

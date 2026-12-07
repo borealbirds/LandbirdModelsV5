@@ -161,13 +161,13 @@ tmpcl <- clusterExport(cl, c("brt_boot"))
 #GET INVENTORY###############
 
 #1. Get list of models that are tuned----
-tuned <- data.frame(path = list.files(file.path(root, "output", "05_tuning"), pattern="*.csv", full.names=TRUE, recursive = TRUE),
-                    file = list.files(file.path(root, "output", "05_tuning"), pattern="*.csv", recursive=TRUE)) |> 
+tuned <- data.frame(path = list.files(file.path(root, "output", "5.1", "05_tuning"), pattern="*.csv", full.names=TRUE, recursive = TRUE),
+                    file = list.files(file.path(root, "output", "5.1", "05_tuning"), pattern="*.csv", recursive=TRUE)) |> 
   dplyr::filter(file!="SpeciesBCRCombos_NotTuned.csv") |> 
   separate(file, into=c("step", "spp", "bcr"), sep="_", remove=FALSE) |> 
   dplyr::select(-step) |>
   mutate(bcr = str_remove(bcr, ".csv")) |> 
-  inner_join(data.frame(file = list.files(file.path(root, "output", "05_fullmodels"), pattern="*.Rdata", recursive=TRUE)) |> 
+  inner_join(data.frame(file = list.files(file.path(root, "output", "5.1", "05_fullmodels"), pattern="*.Rdata", recursive=TRUE)) |> 
                separate(file, into=c("folder", "bcr"), sep="_", remove=TRUE) |> 
                separate(folder, into=c("folder", "spp")) |> 
                dplyr::select(-folder) |> 
@@ -180,7 +180,7 @@ perf <- map_dfr(read.csv, .x=tuned$path)
 
 #3. Get the list of ones that need forcing----
 #low and slow
-notune <- read.csv(file.path(root, "output", "05_tuning", "SpeciesBCRCombos_NotTuned.csv")) |> 
+notune <- read.csv(file.path(root, "output", "5.1", "05_tuning", "SpeciesBCRCombos_NotTuned.csv")) |> 
   dplyr::select(bcr, spp) |> 
   mutate(lr = 1e-05,
          trees = 9999,
@@ -200,7 +200,7 @@ todo <- perf |>
 #RUN MODELS############
 
 #1. Determine which are already done----
-done <- data.frame(file = list.files(file.path(root, "output", "06_bootstraps"), pattern="*.Rdata", recursive=TRUE)) |> 
+done <- data.frame(file = list.files(file.path(root, "output", "5.1", "06_bootstraps"), pattern="*.Rdata", recursive=TRUE)) |> 
   separate(file, into=c("folder", "spp", "bcr", "filetype"), remove=FALSE) |> 
   inner_join(sppuse )
 
@@ -237,7 +237,7 @@ for(i in 1:nrow(loop)){
   
   #6. Load full model----
   if(tuned.i==TRUE){
-    trymod <- try(load(file=file.path(root, "output", "05_fullmodels", spp.i, paste0(spp.i, "_", bcr.i, ".Rdata"))))
+    trymod <- try(load(file=file.path(root, "output", "5.1", "05_fullmodels", spp.i, paste0(spp.i, "_", bcr.i, ".Rdata"))))
     
     if(inherits(trymod, "try-error")){ next }
     
@@ -273,11 +273,11 @@ for(i in 1:nrow(loop)){
                       fun=brt_boot)
   
   #11. Save model----
-  if(!(file.exists(file.path(root, "output", "06_bootstraps", spp.i)))){
-    dir.create(file.path(root, "output", "06_bootstraps", spp.i))
+  if(!(file.exists(file.path(root, "output", "5.1", "06_bootstraps", spp.i)))){
+    dir.create(file.path(root, "output", "5.1", "06_bootstraps", spp.i))
   }
   
-  save(b.list, file=file.path(root, "output", "06_bootstraps", spp.i, paste0(spp.i, "_", bcr.i, ".Rdata")))
+  save(b.list, file=file.path(root, "output", "5.1", "06_bootstraps", spp.i, paste0(spp.i, "_", bcr.i, ".Rdata")))
   
 }
 

@@ -95,7 +95,7 @@ brt_truncate <- function(i){
                     year==year.i,
                     bcr==bcr.i) |> 
       rename(samplepath = path) |> 
-      mutate(predpath = file.path(root, "output", "07_predictions", spp,
+      mutate(predpath = file.path(root, "output", "5.0", "07_predictions", spp,
                                   paste0(spp, "_", bcr.i, "_", year, ".tif")))
     
   } else {
@@ -105,7 +105,7 @@ brt_truncate <- function(i){
                     year==year.i,
                     bcr==bcr.i) |> 
       rename(samplepath = path) |> 
-      mutate(predpath = file.path(root, "output", "08_mosaics", bcr.i, spp,
+      mutate(predpath = file.path(root, "output", "5.0", "08_mosaics", bcr.i, spp,
                                   paste0(spp, "_", year, ".tif")))
     
   }
@@ -158,16 +158,16 @@ brt_truncate <- function(i){
   attr(out.i, "year") <- year.i
   
   #10. Make folders as needed-----
-  if(!(file.exists(file.path(root, "output", "10_truncated", spp.i)))){
-    dir.create(file.path(root, "output", "10_truncated", spp.i))
+  if(!(file.exists(file.path(root, "output", "5.0", "10_truncated", spp.i)))){
+    dir.create(file.path(root, "output", "5.0", "10_truncated", spp.i))
   }
   
-  if(!(file.exists(file.path(root, "output", "10_truncated", spp.i, bcr.i)))){
-    dir.create(file.path(root, "output", "10_truncated", spp.i, bcr.i))
+  if(!(file.exists(file.path(root, "output", "5.0", "10_truncated", spp.i, bcr.i)))){
+    dir.create(file.path(root, "output", "5.0", "10_truncated", spp.i, bcr.i))
   }
   
   #11. Save----
-  writeRaster(out.i, filename = file.path(root, "output", "10_truncated", spp.i, bcr.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")), overwrite=TRUE, datatype = "FLT4S")
+  writeRaster(out.i, filename = file.path(root, "output", "5.0", "10_truncated", spp.i, bcr.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")), overwrite=TRUE, datatype = "FLT4S")
   
 }
 
@@ -175,15 +175,15 @@ brt_truncate <- function(i){
 
 #1. Get the list of sampling layers----
 #remove 1985 - we're not providing those predictions
-sampled <- data.frame(file = list.files(file.path(root, "output", "09_sampling"), pattern="*.tif", recursive = TRUE)) |>
+sampled <- data.frame(file = list.files(file.path(root, "output", "5.0", "09_sampling"), pattern="*.tif", recursive = TRUE)) |>
   separate(file, into=c("spf", "spp", "bcr", "year", "filetype"), remove=FALSE) |>
   mutate(year = as.numeric(year),
-         path = file.path(root, "output", "09_sampling", file)) |>
+         path = file.path(root, "output", "5.0", "09_sampling", file)) |>
   dplyr::filter(year!=1985) |>
   dplyr::select(-filetype, -file, -spf)
 
 #2. Check which have been run----
-done <- data.frame(file = list.files(file.path(root, "output", "10_truncated"), pattern="*.tif", recursive=TRUE))  |> 
+done <- data.frame(file = list.files(file.path(root, "output", "5.0", "10_truncated"), pattern="*.tif", recursive=TRUE))  |> 
   separate(file, into=c("sppfolder", "bcrfolder", "spp", "bcr", "year", "filetype"), remove=FALSE) |> 
   mutate(year = as.numeric(year)) |> 
   dplyr::select(-filetype)

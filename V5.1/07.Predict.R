@@ -70,7 +70,7 @@ tmpcl <- clusterEvalQ(cl, library(terra))
 brt_predict <- function(i){
   
   #1. Load bootstraps----
-  trymod <- try(load(file=file.path(root, "output", "06_bootstraps", spp.i, paste0(spp.i, "_", bcr.i, ".Rdata"))))
+  trymod <- try(load(file=file.path(root, "output", "5.1", "06_bootstraps", spp.i, paste0(spp.i, "_", bcr.i, ".Rdata"))))
   if(inherits(trymod, "try-error")){ return(NULL) }
   
   #2. Get the model----
@@ -109,8 +109,8 @@ tmpcl <- clusterExport(cl, c("brt_predict"))
 years <- seq(1985, 2020, 5)
 
 #2. Get list of models that are bootstrapped----
-booted <- data.frame(path = list.files(file.path(root, "output", "06_bootstraps"), pattern="*.Rdata", full.names=TRUE, recursive = TRUE),
-                    file = list.files(file.path(root, "output", "06_bootstraps"), pattern="*.Rdata", recursive = TRUE)) |> 
+booted <- data.frame(path = list.files(file.path(root, "output", "5.1", "06_bootstraps"), pattern="*.Rdata", full.names=TRUE, recursive = TRUE),
+                    file = list.files(file.path(root, "output", "5.1", "06_bootstraps"), pattern="*.Rdata", recursive = TRUE)) |> 
   separate(file, into=c("folder", "spp", "bcr", "file"), remove=FALSE)
 
 #3. Create to do list----
@@ -123,7 +123,7 @@ todo <- booted |>
 #RUN MODELS#########
 
 #1. Determine which are already done----
-done <- data.frame(file = list.files(file.path(root, "output", "07_predictions"), pattern="*.tif", recursive = TRUE)) |> 
+done <- data.frame(file = list.files(file.path(root, "output", "5.1", "07_predictions"), pattern="*.tif", recursive = TRUE)) |> 
   separate(file, into=c("folder", "spp", "bcr", "year", "file"), remove=FALSE) |>  
   mutate(year = as.numeric(year)) |> 
   dplyr::select(-folder, -file)
@@ -175,11 +175,11 @@ for(i in 1:nrow(loop)){
   #9. Error handling ----
   if(is.null(file.list[[1]])){
     
-    if(!(file.exists(file.path(root, "output", "07_predictions", spp.i)))){
-      dir.create(file.path(root, "output", "07_predictions", spp.i))
+    if(!(file.exists(file.path(root, "output", "5.1", "07_predictions", spp.i)))){
+      dir.create(file.path(root, "output", "5.1", "07_predictions", spp.i))
     }
     
-    write.csv(loop[1,], file=file.path(root, "output", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail.csv")), row.names = FALSE)
+    write.csv(loop[1,], file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail.csv")), row.names = FALSE)
     
   } else {
     
@@ -188,11 +188,11 @@ for(i in 1:nrow(loop)){
     pred <- terra::rast(unlist(file.list))
     if(dim(pred)[3]!=length(file.list)){
       
-      if(!(file.exists(file.path(root, "output", "07_predictions", spp.i)))){
-        dir.create(file.path(root, "output", "07_predictions", spp.i))
+      if(!(file.exists(file.path(root, "output", "5.1", "07_predictions", spp.i)))){
+        dir.create(file.path(root, "output", "5.1", "07_predictions", spp.i))
       }
       
-      write.csv(loop[1,], file=file.path(root, "output", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail2.csv")), row.names = FALSE)
+      write.csv(loop[1,], file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail2.csv")), row.names = FALSE)
       
     } else {
       
@@ -215,11 +215,11 @@ for(i in 1:nrow(loop)){
 
       #13. Save model----
       print("* Saving predictions *")
-      if(!(file.exists(file.path(root, "output", "07_predictions", spp.i)))){
-        dir.create(file.path(root, "output", "07_predictions", spp.i))
+      if(!(file.exists(file.path(root, "output", "5.1", "07_predictions", spp.i)))){
+        dir.create(file.path(root, "output", "5.1", "07_predictions", spp.i))
       }
       
-      terra::writeRaster(pred, file=file.path(root, "output", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
+      terra::writeRaster(pred, file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
                          overwrite=TRUE,
                          datatype="FLT4S",
                          gdal=c("COMPRESS=DEFLATE"))

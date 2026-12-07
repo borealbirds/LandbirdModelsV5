@@ -213,14 +213,14 @@ brt_mosaic <- function(i) {
 
   #14. Save-----
   if (
-    !(file.exists(file.path(root, "output", "08_mosaics", country.i, spp.i)))
+    !(file.exists(file.path(root, "output", "5.0", "08_mosaics", country.i, spp.i)))
   ) {
-    dir.create(file.path(root, "output", "08_mosaics", country.i, spp.i))
+    dir.create(file.path(root, "output", "5.0", "08_mosaics", country.i, spp.i))
   }
 
   path <- file.path(
     root,
-    "output",
+    "output", "5.0",
     "08_mosaics",
     country.i,
     spp.i,
@@ -245,7 +245,7 @@ brt_mosaic <- function(i) {
 #remove SOGR in BCR10
 predicted <- data.frame(
   file.pred = list.files(
-    file.path(root, "output", "07_predictions"),
+    file.path(root, "output", "5.0", "07_predictions"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -257,7 +257,7 @@ predicted <- data.frame(
   ) |>
   mutate(
     year = as.numeric(year),
-    path.pred = file.path(root, "output", "07_predictions", file.pred)
+    path.pred = file.path(root, "output", "5.0", "07_predictions", file.pred)
   ) |>
   dplyr::select(-folder, -file) |> 
   dplyr::filter(!(spp=="SOGR" & bcr %in% c("can10")))
@@ -265,7 +265,7 @@ predicted <- data.frame(
 #2. Get list of mosaics completed----
 mosaiced <- data.frame(
   file.mosaic = list.files(
-    file.path(root, "output", "08_mosaics"),
+    file.path(root, "output", "5.0", "08_mosaics"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -276,7 +276,7 @@ mosaiced <- data.frame(
     remove = FALSE
   ) |>
   mutate(
-    path.mosaic = file.path(root, "output", "08_mosaics", file.mosaic),
+    path.mosaic = file.path(root, "output", "5.0", "08_mosaics", file.mosaic),
     year = as.numeric(year)
   )
 

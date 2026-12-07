@@ -109,7 +109,7 @@ for(i in 1:length(spp)){
 #GET LOWER TRUNCATION VALUES #########
 
 #1. Get list of mosaics ----
-mosaiced <- data.frame(file = list.files(file.path(root, "output", "08_mosaics"), pattern="*.tif", recursive=TRUE)) |> 
+mosaiced <- data.frame(file = list.files(file.path(root, "output", "5.1", "08_mosaics"), pattern="*.tif", recursive=TRUE)) |> 
   separate(file, into=c("region", "sppfolder", "spp", "year", "filetype"), remove=FALSE) |>  
   mutate(year = as.numeric(year)) |> 
   dplyr::select(-sppfolder, -filetype) |> 
@@ -152,7 +152,7 @@ for(i in seq_along(loop)){
   #3. Read in & sum the 2020 mosaic predictions----
   #we use the same methods as the packaging script before we take the final lower threshold
   if("Canada" %in% mosaiced.i$region){
-    can.i <- rast(file.path(root, "output", "08_mosaics/Canada",
+    can.i <- rast(file.path(root, "output", "5.1", "08_mosaics/Canada",
                                 spp.i, paste0(spp.i, "_2020.tif"))) |> 
                    clamp(upper = qsp, values=TRUE) |> 
                    app(mean, na.rm=TRUE)
@@ -179,7 +179,7 @@ for(i in seq_along(loop)){
     }
 
   if("Alaska" %in% mosaiced.i$region){
-    ak.i <- rast(file.path(root, "output", "08_mosaics/Alaska",
+    ak.i <- rast(file.path(root, "output", "5.1", "08_mosaics/Alaska",
                             spp.i, paste0(spp.i, "_2020.tif"))) |> 
       clamp(upper = qsp, values=TRUE) |> 
       app(mean, na.rm=TRUE)
@@ -207,7 +207,7 @@ for(i in seq_along(loop)){
   }
 
   if("Lower48" %in% mosaiced.i$region){
-    l48.i <- rast(file.path(root, "output", "08_mosaics/Lower48",
+    l48.i <- rast(file.path(root, "output", "5.1", "08_mosaics/Lower48",
                             spp.i, paste0(spp.i, "_2020.tif"))) |> 
       clamp(upper = qsp, values=TRUE) |> 
       app(mean, na.rm=TRUE)

@@ -141,7 +141,7 @@ todo <- expand.grid(
 #2. Get ones that are done ----
 done <- data.frame(
   file = list.files(
-    file.path(root, "output", "11_packaged", "Sampling"),
+    file.path(root, "output", "5.0", "11_packaged", "Sampling"),
     recursive = TRUE,
     pattern = "*.tif"
   )
@@ -250,7 +250,7 @@ for (i in seq_len(nrow(loop))) {
   if (
     !(file.exists(file.path(
       root,
-      "output",
+      "output", "5.0",
       "11_packaged",
       "Sampling",
       country.i
@@ -258,7 +258,7 @@ for (i in seq_len(nrow(loop))) {
   ) {
     dir.create(file.path(
       root,
-      "output",
+      "output", "5.0",
       "11_packaged",
       "Sampling",
       country.i
@@ -270,7 +270,7 @@ for (i in seq_len(nrow(loop))) {
     out,
     file.path(
       root,
-      "output",
+      "output", "5.0",
       "11_packaged",
       "Sampling",
       country.i,

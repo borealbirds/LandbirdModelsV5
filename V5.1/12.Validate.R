@@ -239,7 +239,7 @@ brt_evaluate <- function(i) {
     #6. Get the models ----
     bload <- try(load(file.path(
       root,
-      "output",
+      "output", "5.1",
       "06_bootstraps",
       spp.i,
       paste0(spp.i, "_", bcr.j, ".Rdata")
@@ -340,7 +340,7 @@ brt_evaluate <- function(i) {
   save(
     eval,
     oc,
-    file = file.path(root, "output", "12_validation", paste0(spp.i, ".Rdata"))
+    file = file.path(root, "output", "5.1", "12_validation", paste0(spp.i, ".Rdata"))
   )
 }
 
@@ -350,13 +350,13 @@ brt_evaluate <- function(i) {
 #this ensures completeness
 packaged <- data.frame(
   path = list.files(
-    file.path(root, "output", "10_packaged"),
+    file.path(root, "output", "5.1", "10_packaged"),
     pattern = "*.tif",
     full.names = TRUE,
     recursive = TRUE
   ),
   file = list.files(
-    file.path(root, "output", "10_packaged"),
+    file.path(root, "output", "5.1", "10_packaged"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -375,13 +375,13 @@ todo <- packaged |>
   unique()
 
 todo <- data.frame(
-  spp = list.files(file.path(root, "output", "07_predictions"))
+  spp = list.files(file.path(root, "output", "5.1", "07_predictions"))
 )
 
 #3. Check which have been run----
 done <- data.frame(
   file.mean = list.files(
-    file.path(root, "output", "12_validation"),
+    file.path(root, "output", "5.1", "12_validation"),
     pattern = "*.Rdata"
   )
 ) |>
@@ -393,7 +393,7 @@ loop <- anti_join(todo, done)
 #5. Get the mosaics list ----
 mosaiced <- data.frame(
   file = list.files(
-    file.path(root, "output", "08_mosaics"),
+    file.path(root, "output", "5.1", "08_mosaics"),
     pattern = "*.tif",
     recursive = TRUE
   )

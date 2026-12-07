@@ -65,13 +65,13 @@ for(i in 1:nrow(loop)){
   names(out) <- c("extrapolation", "samplingdensity_train", "samplingdensity_test")
   
   #8. Make folder as needed ----
-  if(!(file.exists(file.path(root, "output", "11_packaged", "Sampling", bcr.i)))){
-    dir.create(file.path(root, "output", "11_packaged", "Sampling", bcr.i))
+  if(!(file.exists(file.path(root, "output", "5.0", "11_packaged", "Sampling", bcr.i)))){
+    dir.create(file.path(root, "output", "5.0", "11_packaged", "Sampling", bcr.i))
   }
   
   #9. Save
   writeRaster(out,
-              file.path(root, "output", "11_packaged", "Sampling", bcr.i, paste0(bcr.i, "_", year.i, ".tif")),
+              file.path(root, "output", "5.0", "11_packaged", "Sampling", bcr.i, paste0(bcr.i, "_", year.i, ".tif")),
               overwrite=T,
               datatype="FLT4S",
               gdal=c("COMPRESS=DEFLATE"))
