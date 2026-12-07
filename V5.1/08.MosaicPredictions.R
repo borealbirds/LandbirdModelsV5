@@ -111,7 +111,7 @@ brt_mosaic <- function(i) {
       path.extrap = file.path(
         root,
         "gis",
-        "extrapolation",
+        "extrapolation_5.1",
         paste0(bcr, "_", year.i, ".tif")
       )
     ) |>
@@ -337,14 +337,6 @@ zeros <- data.frame(
   separate(file.zero, into = c("bcr", "tif")) |>
   dplyr::select(path.zero, bcr)
 
-#6. Shut down if nothing left to do----
-if(nrow(loop)==0){
-  print("* Shutting down clusters *")
-  stopCluster(cl)
-  
-  if(cc){ q() }
-}
-
 #MOSAIC####
 
 #1. Export objects to clusters----
@@ -356,7 +348,9 @@ tmpcl <- clusterExport(
 
 #3. Run BRT function in parallel----
 print("* Mosaicing predictions *")
-mosaics <- parLapply(cl, X = 1:nrow(loop), fun = brt_mosaic)
+if(nrow(loop) > 0){
+  mosaics <- parLapply(cl, X = seq_len(nrow(loop)), fun = brt_mosaic)
+}
 
 #CONCLUDE####
 

@@ -48,11 +48,16 @@ tmpcl <- clusterEvalQ(cl, library(dsmextra))
 #5. Set root path----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-#6. Load data package----
+#6. Make output folder----
+if(!dir.exists(file.path(root, "gis", "extrapolation_5.1"))){
+  dir.create(file.path(root, "gis", "extrapolation_5.1"))
+}
+
+#7. Load data package----
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 rm(bird, offsets, visit, birdlist)
 
-#7. Set crs----
+#8. Set crs----
 #NAD83(NSRS2007)/Conus Albers projection (epsg:5072)
 crs <- "+proj=aea +lat_0=23 +lon_0=-96 +lat_1=29.5 +lat_2=45.5 +x_0=0 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs +type=crs"
 
@@ -70,8 +75,8 @@ todo <- data.frame(bcr = colnames(bcrlist[,-1])) |>
   arrange(-year, bcr)
 
 #3. Determine which are already done----
-done <- data.frame(path = list.files(file.path(root, "gis", "extrapolation"), pattern="*.tif", full.names=TRUE, recursive=TRUE),
-                   file = list.files(file.path(root, "gis", "extrapolation"), pattern="*.tif", recursive = TRUE)) |> 
+done <- data.frame(path = list.files(file.path(root, "gis", "extrapolation_5.1"), pattern="*.tif", full.names=TRUE, recursive=TRUE),
+                   file = list.files(file.path(root, "gis", "extrapolation_5.1"), pattern="*.tif", recursive = TRUE)) |> 
   separate(file, into=c("bcr", "year", "file"), remove=FALSE) |>  
   mutate(year = as.numeric(year)) |> 
   dplyr::select(-file)
@@ -153,7 +158,7 @@ calc_extrapolation <- function(i){
   names(out) <- paste0("b", seq(1:dim(out)[3]))
   
   #10. Write raster----
-  writeRaster(out, file.path(root, "gis", "extrapolation", paste0(bcr.i, "_", year.i, ".tif")), overwrite=T)
+  writeRaster(out, file.path(root, "gis", "extrapolation_5.1", paste0(bcr.i, "_", year.i, ".tif")), overwrite=T)
   
 }
 

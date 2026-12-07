@@ -40,7 +40,7 @@
 
 #BAM has previously used the Graham cluster; however, we hit major obstacles with innaccessibility of the scratch space during V5 and moved our work to Cedar.
 
-#Although this and the subsequent scripts for the cluster are written to run on more than one node at once, it is typically fastest to request one node for 24 hours at a time. Instead, we use a lookup table (e.g., sppuse below) with subgroupings to run more than group per modelling step at a time, each on a single node.
+#Although this and the subsequent scripts for the cluster are written to run on more than one node at once, it is typically fastest to request one node for 24 hours at a time. V5.1 runs all species included in birdlist without applying a separate species-priority filter.
 #V5.1 aligns all model elements explicitly by ID and stores year and method in cov.
 #PREAMBLE############################
 
@@ -51,46 +51,38 @@ library(dismo)
 library(parallel)
 library(Matrix)
 
-#2. Set species subset ----
-set <- c(1:5)
-
-#3. Determine if testing and on local or cluster----
+#2. Determine if testing and on local or cluster----
 test <- FALSE
 cc <- FALSE
 
-#4. Set cores for local vs cluster----
+#3. Set cores for local vs cluster----
 if(cc){ cores <- 48 }
 if(!cc | test){ cores <- 1}
 
-#5. Create and register clusters----
+#4. Create and register clusters----
 print("* Creating clusters *")
 print(table(cores))
 cl <- makePSOCKcluster(cores, type="PSOCK")
 
-#6. Set root path----
+#5. Set root path----
 print("* Setting root file path *")
 if(cc){root <- "/scratch/ecknight/NationalModels"}
 if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
 tmpcl <- clusterExport(cl, c("root"))
 
-#7. Load packages on clusters----
+#6. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(dismo))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
 tmpcl <- clusterEvalQ(cl, library(Matrix))
 
-#8. Load data package----
+#7. Load data package----
 print("* Loading data on master *")
 
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 
-#9. Set species subset----
-sppuse <- read.csv(file.path(root, "data", "priority_spp_with_model_performance.csv")) |> 
-  rename(spp = species_code) |> 
-  dplyr::select(spp, rerun)
-
-#10. Load data objects----
+#8. Load data objects----
 print("* Loading data on workers *")
 
 tmpcl <- clusterExport(cl, c("bird", "offsets", "cov", "covlist", "bcrlist", "bootlist"))
@@ -277,12 +269,10 @@ tmpcl <- clusterExport(cl, c("brt_tune"))
 #RUN MODELS###############
 
 #1. Get BCR & bird combo list----
-#filter by list of desired species
 bcr.spp <- birdlist |> 
   pivot_longer(-bcr, names_to="spp", values_to="use") |> 
   dplyr::filter(use==TRUE) |> 
-  dplyr::select(-use) |> 
-  anti_join(sppuse)
+  dplyr::select(-use)
 
 #2. Reformat covariate list----
 bcr.cov <- covlist |> 
@@ -324,8 +314,7 @@ if(nrow(files) > 0){
     anti_join(perf) |> 
     mutate(lr = 0.001) |>
     mutate(lr = ifelse(spp=="BBMA", 0.01, 0.001)) |> 
-    arrange(spp, bcr) |> 
-    anti_join(sppuse)
+    arrange(spp, bcr)
   
 }
 
@@ -333,21 +322,22 @@ if(nrow(files) > 0){
 if(nrow(files)==0){
   loop <- bcr.spp |> 
     mutate(lr = 0.001) |> 
-    arrange(spp, bcr) |> 
-    anti_join(sppuse)
+    arrange(spp, bcr)
 }
 
 #For testing
-if(test) {loop <- loop[1:cores,]}
+if(test) {loop <- head(loop, cores)}
 
 cat("* Loading model loop of", nrow(loop), "rows on workers *")
 tmpcl <- clusterExport(cl, c("loop"))
 
 #9. Run BRT function in parallel----
 print("* Fitting models *")
-mods <- parLapply(cl,
-                  X=1:nrow(loop),
-                  fun=brt_tune)
+if(nrow(loop) > 0){
+  mods <- parLapply(cl,
+                    X=seq_len(nrow(loop)),
+                    fun=brt_tune)
+}
 
 #CONCLUDE####
 

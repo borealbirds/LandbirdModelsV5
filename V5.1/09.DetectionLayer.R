@@ -125,7 +125,7 @@ brt_sampling <- function(i){
     #11. If there's no detections, make a blank raster----
     if(nrow(detections.k)==0){
       
-      rast.k <- rast.i
+      rast.k <- setValues(rast.i, NA_real_)
       
     } else {
       

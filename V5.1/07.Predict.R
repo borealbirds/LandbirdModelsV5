@@ -6,7 +6,7 @@
 
 #NOTES################################
 
-# This script uses the model output from 07.Bootstrap.R to make spatial predictions for each bootstrap of each species by BCR combination.
+# This script uses the model output from 06.Bootstrap.R to make spatial predictions for each bootstrap of each species by BCR combination.
 
 # The script requires that the "gis/SubunitStacks.R" script is run prior to build stacks of rasters for each combination of BCR and year of prediction (currently any 5-year period between 1985 and 2020).
 
@@ -27,9 +27,8 @@ library(Matrix)
 library(terra)
 library(sf)
 
-#2. Set species subset ----
-#set_sp <- NA
-set_yr <- 2020
+#2. Set prediction years ----
+set_yr <- seq(1985, 2020, 5)
 
 #3. Determine if testing and on local or cluster----
 test <- FALSE
@@ -50,15 +49,19 @@ print("* Setting root file path *")
 if(cc){root <- "/scratch/ecknight/NationalModels"}
 if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
-#7. Load study area template ----
+#7. Set temporary file path ----
+temp.path <- file.path(root, "tempfiles", "5.1")
+dir.create(temp.path, recursive=TRUE, showWarnings=FALSE)
+
+#8. Load study area template ----
 template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
 
-#8. Load buffered subunit polygons ----
+#9. Load buffered subunit polygons ----
 bcr.prediction <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel_Buffered.shp")) |> 
   mutate(bcr = paste0(country, subUnit)) |> 
   st_transform(crs(template))
 
-#9. Load packages on clusters----
+#10. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(gbm))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
@@ -91,12 +94,17 @@ brt_predict <- function(i){
   #5. Set prediction file path ----
   #We write to a temp file because it is apparently most efficient and avoids having to wrap, plus it returns a list of file paths, which we can read in and save as a multiband raster
   #We use scratch on the cluster to avoid blowing out the RAM
-  tf <- file.path(root, "tempfiles", paste0("pred_", spp.i, "_", bcr.i, "_", year.i, "_", i, ".tif"))
+  tf <- file.path(temp.path, paste0("pred_", spp.i, "_", bcr.i, "_", year.i, "_", i, ".tif"))
+
+  #Remove any incomplete or stale prediction from a previous attempt
+  if(file.exists(tf)){ file.remove(tf) }
   
   #6. Predict----
-  pred.i <- try(terra::predict(model=b.i, object=stack.i, type="response", filename = tf, overwrite=TRUE))
+  pred.i <- try(terra::predict(model=b.i, object=stack.i, type="response", filename = tf, overwrite=TRUE), silent=TRUE)
+
+  if(inherits(pred.i, "try-error") || !file.exists(tf)){ return(NULL) }
   
-  #8. Return output
+  #7. Return output
   return(tf)
 
 }
@@ -114,7 +122,6 @@ booted <- data.frame(path = list.files(file.path(root, "output", "5.1", "06_boot
   separate(file, into=c("folder", "spp", "bcr", "file"), remove=FALSE)
 
 #3. Create to do list----
-#currently set to prioritize
 todo <- booted |>
   dplyr::select(bcr, spp) |>
   expand_grid(year=years) |>
@@ -132,24 +139,18 @@ done <- data.frame(file = list.files(file.path(root, "output", "5.1", "07_predic
 if(nrow(done) > 0){
   
   loop <- todo |> 
-    anti_join(done) |> 
-    dplyr::filter(year %in% set_yr)
+    anti_join(done)
 
 } else { loop <- todo }
 
+loop <- loop |> 
+  dplyr::filter(year %in% set_yr)
+
 #For testing
-if(test) {loop <- loop[1:2,]}
+if(test) {loop <- head(loop, 2)}
 
-#3. Shut down if nothing left to do----
-if(nrow(loop)==0){
-  print("* Shutting down clusters *")
-  stopCluster(cl)
-  
-  if(cc){ q() }
-}
-
-#4. Otherwise set up while loop ----
-for(i in 1:nrow(loop)){
+#3. Set up prediction loop ----
+for(i in seq_len(nrow(loop))){
   
   #5. Get model settings ----
   bcr.i <- loop$bcr[i]
@@ -158,45 +159,57 @@ for(i in 1:nrow(loop)){
   
   #6. Export to cores ----
   print("* Loading function requirements on workers *")
-  tmpcl <- clusterExport(cl, c("loop", "brt_predict", "bcr.i", "spp.i", "year.i", "cc", "root", "cores"))
+  tmpcl <- clusterExport(cl, c("loop", "brt_predict", "bcr.i", "spp.i", "year.i", "cc", "root", "cores", "temp.path"))
   
   #7. Run the models ----
   print("* Making predictions *")
-  if(test){file.list <- parLapply(cl,
-                                    X=1:cores,
-                                    fun=brt_predict)}
-  if(!test){file.list <- parLapply(cl,
-                                     X=c(1:32),
-                                     fun=brt_predict)}
+  if(test){boot.ids <- seq_len(cores)}
+  if(!test){boot.ids <- seq_len(32)}
+
+  expected.temp.files <- file.path(
+    temp.path,
+    paste0("pred_", spp.i, "_", bcr.i, "_", year.i, "_", boot.ids, ".tif")
+  )
+  file.remove(expected.temp.files[file.exists(expected.temp.files)])
+
+  file.list <- parLapply(cl,
+                        X=boot.ids,
+                        fun=brt_predict)
   
   #8. Tidy up----
   gc()
   
   #9. Error handling ----
-  if(is.null(file.list[[1]])){
+  failed <- vapply(file.list, is.null, logical(1))
+
+  if(any(failed)){
     
     if(!(file.exists(file.path(root, "output", "5.1", "07_predictions", spp.i)))){
       dir.create(file.path(root, "output", "5.1", "07_predictions", spp.i))
     }
     
-    write.csv(loop[1,], file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail.csv")), row.names = FALSE)
+    write.csv(loop[i,], file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail.csv")), row.names = FALSE)
+
+    file.remove(expected.temp.files[file.exists(expected.temp.files)])
     
   } else {
     
     #10. Read in the temp files and name----
     print("* Stacking predictions *")
-    pred <- terra::rast(unlist(file.list))
-    if(dim(pred)[3]!=length(file.list)){
+    pred <- try(terra::rast(unlist(file.list, use.names=FALSE)), silent=TRUE)
+    if(inherits(pred, "try-error") || nlyr(pred)!=length(file.list)){
       
       if(!(file.exists(file.path(root, "output", "5.1", "07_predictions", spp.i)))){
         dir.create(file.path(root, "output", "5.1", "07_predictions", spp.i))
       }
       
-      write.csv(loop[1,], file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail2.csv")), row.names = FALSE)
+      write.csv(loop[i,], file=file.path(root, "output", "5.1", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, "_fail2.csv")), row.names = FALSE)
+
+      file.remove(expected.temp.files[file.exists(expected.temp.files)])
       
     } else {
       
-      names(pred) <- paste0("b", seq(1:length(file.list)))
+      names(pred) <- paste0("b", seq_along(file.list))
       
 #11. Crop the study area template to the subunit extent ----
       bcr.prediction.i <- bcr.prediction |> 
@@ -223,6 +236,8 @@ for(i in 1:nrow(loop)){
                          overwrite=TRUE,
                          datatype="FLT4S",
                          gdal=c("COMPRESS=DEFLATE"))
+
+      file.remove(expected.temp.files[file.exists(expected.temp.files)])
       
     }
   }

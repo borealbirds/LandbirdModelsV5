@@ -66,7 +66,7 @@ tmpcl <- clusterEvalQ(cl, library(tidyverse))
 tmpcl <- clusterEvalQ(cl, library(terra))
 
 #10. Truncation values ----
-load(file.path(root, "data", "SpeciesPredictionTruncationValues.Rdata"))
+load(file.path(root, "data", "SpeciesPredictionTruncationValues_NM5.1.Rdata"))
 
 #FUNCTION###########
 

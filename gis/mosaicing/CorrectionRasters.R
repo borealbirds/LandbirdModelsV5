@@ -27,7 +27,7 @@ extrap <- data.frame(file = list.files(file.path(root, "gis", "extrapolation"), 
   dplyr::select(-file)
 
 #5. BCR perimeter ----
-bcr <- read_sf(file.path(root, "gis", "BAM_BCR_NationalModel_Unbuffered.shp")) |> 
+bcr <- read_sf(file.path(root, "gis", "Subregions_unbuffered.shp")) |> 
   mutate(bcr = paste0(country, subUnit)) |> 
   st_transform(crs="ESRI:102001") |> 
   vect()
@@ -40,7 +40,7 @@ for(i in 1:length(years)){
   extrap.i <- dplyr::filter(extrap, year==years[i])
   
   #6. Import, mosaic, and sum extrapolation rasters-------
-  f.mosaic <- lapply(loop.i$path.extrap, rast) |> 
+  f.mosaic <- lapply(extrap.i$path, rast) |> 
     sprc() |> 
     mosaic(fun="sum") |> 
     crop(ext(MosaicOverlap))
@@ -57,7 +57,6 @@ for(i in 1:length(years)){
   Extrapolation <- Overlay
   Extrapolation[Extrapolation < 1] <- 0
   Extrapolation[Extrapolation > 0] <- 1
-  # writeRaster(Extrapolation, file.path(root, "output", "5.0", "mosaics", "extrapolation", paste0(spp.i, "_", boot.i, "_", year.i, ".tif")), overwrite=T)
   
   #10. Produce correction raster----
   Correction <- Overlay

@@ -39,7 +39,7 @@ for(i in 1:nrow(loop)){
     dplyr::filter(bcr==bcr.i)
   
   #3. Get the 3 layers ----
-  extrap.i <- rast(file.path(root, "gis", "extrapolation", paste0(bcr.i, "_", year.i, ".tif")))
+  extrap.i <- rast(file.path(root, "gis", "extrapolation_5.1", paste0(bcr.i, "_", year.i, ".tif")))
   train.i <- rast(file.path(root, "gis", "samplingdensity", "train", paste0(bcr.i, "_", year.i, ".tif")))
   test.i <- rast(file.path(root, "gis", "samplingdensity", "test", paste0(bcr.i, "_", year.i, ".tif")))
   

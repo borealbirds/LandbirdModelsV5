@@ -108,6 +108,7 @@ brt_package <- function(i) {
 
   #13. Calculate mean sampling distance----
   samplemn.i <- app(sample.i, mean, na.rm = TRUE)
+  samplemn.i[is.nan(samplemn.i)] <- NA_real_
 
   stopifnot(same.crs(samplemn.i, template.crs))
   stopifnot(all(res(samplemn.i) == template.res))

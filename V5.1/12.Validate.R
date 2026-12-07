@@ -66,8 +66,17 @@ tmpcl <- clusterEvalQ(cl, library(data.table))
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 
 #8. Get the survey ids for unique site-year data for the OCCC evaluation ----
-visit$cyid <- paste0(visit$location, "-", visit$year)
-id.occc <- visit[which(!duplicated(visit$cyid)), "id"]
+visit$cyid <- paste(
+  visit$project,
+  visit$location,
+  visit$lat,
+  visit$lon,
+  visit$year,
+  sep = "_"
+)
+id.occc <- visit |>
+  dplyr::filter(!duplicated(cyid)) |>
+  dplyr::select(id)
 
 #WRITE FUNCTIONS ###############
 
@@ -349,14 +358,8 @@ brt_evaluate <- function(i) {
 #1. Get list of models that have been packaged ----
 #this ensures completeness
 packaged <- data.frame(
-  path = list.files(
-    file.path(root, "output", "5.1", "10_packaged"),
-    pattern = "*.tif",
-    full.names = TRUE,
-    recursive = TRUE
-  ),
   file = list.files(
-    file.path(root, "output", "5.1", "10_packaged"),
+    file.path(root, "output", "5.1", "11_packaged"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -367,18 +370,45 @@ packaged <- data.frame(
     remove = FALSE
   ) |>
   mutate(year = as.numeric(year)) |>
-  dplyr::filter(spp1 != "Sampling")
-
-#2. Make the todo list----
-todo <- packaged |>
-  dplyr::select(spp) |>
+  dplyr::filter(spp1 != "Sampling") |>
+  dplyr::select(spp, bcr, year) |>
   unique()
 
-todo <- data.frame(
-  spp = list.files(file.path(root, "output", "5.1", "07_predictions"))
-)
+#2. Get the expected BCR models for each species----
+modelled <- birdlist |>
+  pivot_longer(-bcr, names_to = "spp", values_to = "use") |>
+  dplyr::filter(use == TRUE) |>
+  dplyr::select(spp, bcr)
 
-#3. Check which have been run----
+#3. Get the expected aggregate models for each species----
+aggregate <- modelled |>
+  mutate(
+    Canada = str_sub(bcr, 1, 3) == "can",
+    Alaska = bcr %in% c("usa41423", "usa2", "usa40", "usa43", "usa5"),
+    Lower48 = bcr %in%
+      c("usa5", "usa9", "usa10", "usa11", "usa12", "usa13", "usa14", "usa23", "usa28")
+  ) |>
+  dplyr::select(spp, Canada:Lower48) |>
+  pivot_longer(Canada:Lower48, names_to = "bcr", values_to = "use") |>
+  dplyr::filter(use == TRUE) |>
+  dplyr::select(spp, bcr) |>
+  unique()
+
+#4. List every packaged model required before validation----
+expected <- bind_rows(modelled, aggregate) |>
+  unique() |>
+  expand_grid(year = seq(1990, 2020, 5))
+
+missing.packaged <- expected |>
+  anti_join(packaged, by = c("spp", "bcr", "year"))
+
+#5. Make the todo list from species with complete packaged outputs----
+todo <- expected |>
+  dplyr::select(spp) |>
+  unique() |>
+  anti_join(missing.packaged |> dplyr::select(spp) |> unique(), by = "spp")
+
+#6. Check which have been run----
 done <- data.frame(
   file.mean = list.files(
     file.path(root, "output", "5.1", "12_validation"),
@@ -387,10 +417,10 @@ done <- data.frame(
 ) |>
   separate(file.mean, into = c("spp", "filetype"), remove = FALSE)
 
-#4. Make the todo list----
-loop <- anti_join(todo, done)
+#7. Make the final todo list----
+loop <- anti_join(todo, done, by = "spp")
 
-#5. Get the mosaics list ----
+#8. Get the mosaics list ----
 mosaiced <- data.frame(
   file = list.files(
     file.path(root, "output", "5.1", "08_mosaics"),
@@ -435,7 +465,9 @@ tmpcl <- clusterExport(
 
 #2. Run BRT function in parallel----
 print("* Evaluating *")
-packaged <- parLapply(cl, X = 1:nrow(loop), fun = brt_evaluate)
+if(nrow(loop) > 0){
+  evaluated <- parLapply(cl, X = seq_len(nrow(loop)), fun = brt_evaluate)
+}
 
 # CONCLUDE ####
 

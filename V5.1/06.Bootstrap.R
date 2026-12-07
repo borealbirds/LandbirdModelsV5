@@ -31,44 +31,35 @@ library(gbm)
 library(parallel)
 library(Matrix)
 
-#2. Set species subset ----
-set <- c(1:5)
-
-#3. Determine if testing and on local or cluster----
+#2. Determine if testing and on local or cluster----
 test <- FALSE
 cc <- FALSE
 
-#4. Set cores for local vs cluster----
+#3. Set cores for local vs cluster----
 if(cc){ cores <- 16 }
 if(!cc | test){ cores <- 8}
 
-#5. Create and register clusters----
+#4. Create and register clusters----
 print("* Creating clusters *")
 print(table(cores))
 cl <- makePSOCKcluster(cores, type="PSOCK")
 length(clusterCall(cl, function() Sys.info()[c("nodename", "machine")]))
 
-#6. Set root path----
+#5. Set root path----
 print("* Setting root file path *")
 if(cc){root <- "/scratch/ecknight/NationalModels"}
 if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
 tmpcl <- clusterExport(cl, c("root"))
 
-#7. Get the species list----
-sppuse <- read.csv(file.path(root, "data", "priority_spp_with_model_performance.csv")) |> 
-  rename(spp = species_code) |> 
-  dplyr::select(spp, rerun) |> 
-  dplyr::filter(rerun %in% set)
-
-#8. Load packages on clusters----
+#6. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(gbm))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
 tmpcl <- clusterEvalQ(cl, library(Matrix))
 tmpcl <- clusterEvalQ(cl, library(stats))
 
-#8. Load data package----
+#7. Load data package----
 print("* Loading data on master *")
 
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
@@ -172,8 +163,7 @@ tuned <- data.frame(path = list.files(file.path(root, "output", "5.1", "05_tunin
                separate(folder, into=c("folder", "spp")) |> 
                dplyr::select(-folder) |> 
                mutate(bcr = str_remove(bcr, ".Rdata")),
-             by=c("spp", "bcr")) |> 
-  inner_join(sppuse)
+             by=c("spp", "bcr"))
 
 #2. Get learning rates----
 perf <- map_dfr(read.csv, .x=tuned$path)
@@ -194,15 +184,13 @@ todo <- perf |>
   mutate(tuned = TRUE) |> 
   rbind(notune) |> 
   arrange(-time) |> 
-  unique() |> 
-  inner_join(sppuse)
+  unique()
 
 #RUN MODELS############
 
 #1. Determine which are already done----
 done <- data.frame(file = list.files(file.path(root, "output", "5.1", "06_bootstraps"), pattern="*.Rdata", recursive=TRUE)) |> 
-  separate(file, into=c("folder", "spp", "bcr", "filetype"), remove=FALSE) |> 
-  inner_join(sppuse )
+  separate(file, into=c("folder", "spp", "bcr", "filetype"), remove=FALSE)
 
 #2. To do list----
 if(nrow(done) > 0){
@@ -214,19 +202,11 @@ if(nrow(done) > 0){
   
 } else { loop <- todo }
 
-if(test) {loop <- arrange(loop, time)[1:2,]}
+if(test) {loop <- head(arrange(loop, time), 2)}
 
-#3. Shut down if nothing left to do----
-if(nrow(loop)==0){
-  print("* Shutting down clusters *")
-  stopCluster(cl)
-  
-  if(cc){ q() }
-}
-
-#4. Otherwise set up while loop ----
+#3. Set up model loop ----
 cat("* Starting modelling for", nrow(loop), "rows *")
-for(i in 1:nrow(loop)){
+for(i in seq_len(nrow(loop))){
   
   #5. Get model settings----
   bcr.i <- loop$bcr[i]

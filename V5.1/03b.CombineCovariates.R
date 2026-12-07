@@ -242,7 +242,7 @@ visit.covs <- visit.country |>
     LFheigth_1km = ifelse(LFheigth_1km < 0.1, 0, LFheigth_1km),
     LFheigth_5x5 = ifelse(LFheigth_5x5 < 0.1, 0, LFheigth_5x5),
     LFheigthcv_1km = ifelse(LFheigth_1km < 0.1, NA, LFheigthcv_1km),
-    LFheigthcv_5x5 = ifelse(LFheigth_1km < 0.1, NA, LFheigthcv_5x5)
+    LFheigthcv_5x5 = ifelse(LFheigth_5x5 < 0.1, NA, LFheigthcv_5x5)
   )
 
 #B. SANITY CHECKS####

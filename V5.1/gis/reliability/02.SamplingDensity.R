@@ -121,7 +121,7 @@ calc_sampling <- function(i){
       st_transform(crs)
     
     #6. Get the extrap raster for a template ----
-    extrap <- rast(file.path(root, "gis", "extrapolation", paste0(bcr.i, "_", year.i, ".tif")))[[1]]
+    extrap <- rast(file.path(root, "gis", "extrapolation_5.1", paste0(bcr.i, "_", year.i, ".tif")))[[1]]
     
     #7. Focal window ----
     w <- focalMat(extrap, radius, type="circle")

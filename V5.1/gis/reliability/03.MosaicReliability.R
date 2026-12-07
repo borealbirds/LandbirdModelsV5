@@ -25,7 +25,7 @@ MosaicOverlap <- rast(file.path(root, "gis", "ModelOverlap.tif"))
 #5. List of rasters----
 extrap <- data.frame(
   file = list.files(
-    file.path(root, "gis", "extrapolation"),
+    file.path(root, "gis", "extrapolation_5.1"),
     pattern = "*.tif",
     recursive = TRUE
   )
@@ -33,7 +33,7 @@ extrap <- data.frame(
   separate(file, into = c("bcr", "year", "filetype"), remove = FALSE) |>
   mutate(
     year = as.numeric(year),
-    path = file.path(root, "gis", "extrapolation", file),
+    path = file.path(root, "gis", "extrapolation_5.1", file),
     layer = "extrapolation"
   ) |>
   dplyr::select(-file)
