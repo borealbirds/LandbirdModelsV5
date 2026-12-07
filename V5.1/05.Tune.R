@@ -52,8 +52,8 @@ library(parallel)
 library(Matrix)
 
 #2. Determine if testing and on local or cluster----
-test <- FALSE
-cc <- FALSE
+test <- TRUE
+cc <- TRUE
 
 #3. Set cores for local vs cluster----
 if(cc){ cores <- 48 }
@@ -129,8 +129,9 @@ brt_tune <- function(i){
   }
 
   cov.i <- cov[cov.index, c("id", model.vars), drop=FALSE]
-  bird.i <- as.numeric(bird[bird.index, spp.i])
+  bird.i <- bird[bird.index, spp.i]
   off.i <- offsets[offset.index, spp.i]
+  colnames(bird.i) <- "count"
 
   if(!identical(as.character(visit.i$id), as.character(cov.i$id))){
     stop("The tuning covariates are not in visit ID order.")
