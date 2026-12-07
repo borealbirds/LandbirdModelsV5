@@ -193,14 +193,6 @@ done <- data.frame(file.mean = list.files(file.path(root, "output", "5.1", "09_s
 #4. Make the todo list----
 loop <- anti_join(todo, done)
 
-#5. Shut down if nothing left to do----
-if(nrow(loop)==0){
-  print("* Shutting down clusters *")
-  stopCluster(cl)
-  
-  if(cc){ q() }
-}
-
 #RUN#####
 
 #1. Export objects to clusters----
@@ -208,9 +200,11 @@ tmpcl <- clusterExport(cl, c("loop", "bcr.all", "bcr.country", "brt_sampling", "
 
 #2. Run BRT function in parallel----
 print("* Calculating sampling *")
-sampling <- parLapply(cl,
-                     X=1:nrow(loop),
-                     fun=brt_sampling)
+if(nrow(loop) > 0){
+  sampling <- parLapply(cl,
+                       X=seq_len(nrow(loop)),
+                       fun=brt_sampling)
+}
 
 #CONCLUDE####
 

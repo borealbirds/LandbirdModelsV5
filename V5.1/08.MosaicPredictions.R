@@ -1,28 +1,23 @@
 # ---
-# Title: Mosaicking prediction rasters by bootstrap with extrapolation mask & border blend
+# Title: Mosaicking prediction rasters by bootstrap with border blending
 # Author: Anna Drake, adapted by Elly Knight
 # Date: March 2024
 # ---
 
 #NOTES################################
 
-# Extrapolation analysis is run for each species-BCR-bootstrap. Because of time-varying prediction rasters (e.g. biomass variables), year needs to be specified as well.
-
 #------------------------------------------------
 # This code does the following:
-# 1) Identify which of these areas have alternate prediction layers that are
-# *not* extrapolated (originating from the buffer predictions of neighbouring BCRs)
-# 2) Where a better option exists, clip out the extrapolated areas at the BCR level
-# 3) Where no better option exists retain these areas - for non-overlapping areas this will be the extrapolation of 1 model, for overlap areas where all models have no non-extrapolated data, it will be the weighted average output
-# 4) Mosaic and output species-and-year-specific region-wide "Extrapolated area" raster that shows areas where the only option was to retain extrapolated predictions
-# 5) Mosaic and output the species-specific region-wide predictions using distance weighting to blend BCR predictions and using the clipping from (3) to retain only non-extrapolated predictions in overlap zones that have multiple outputs
+# 1) Add zero rasters for BCRs where the species is not modelled
+# 2) Apply the BCR edge-weighting rasters to each prediction
+# 3) Sum the weighted predictions and divide by the summed weights
+# 4) Save species- and year-specific regional mosaics for Canada, Alaska, and the Lower 48
 
 # --------------------
 # This code requires:
-# 1) Downloading the "dsmextra" package from https://github.com/densitymodelling/dsmextra
-# 2) USA/CAN BCR overlap rasters and individual BCR weighting rasters produced
+# 1) USA/CAN BCR overlap rasters and individual BCR weighting rasters produced
 # in "gis/WeightingRasters.R"
-# 3) Zeroed BCR subunit predictions tifs produced in "gis/ZeroPredictions.R"
+# 2) Zeroed BCR subunit predictions tifs produced in "gis/ZeroPredictions.R"
 # -------------------
 
 # This script collects a list of prediction model objects that will not load and deletes them at the end of the script. The prediction script will need to be rerun for those files.
@@ -107,18 +102,10 @@ brt_mosaic <- function(i) {
   #5. Add zero files to available files----
   all.i <- predicted.i |>
     dplyr::select(-file.pred) |>
-    mutate(
-      path.extrap = file.path(
-        root,
-        "gis",
-        "extrapolation_5.1",
-        paste0(bcr, "_", year.i, ".tif")
-      )
-    ) |>
     rbind(
       zeros.i |>
         rename(path.pred = path.zero) |>
-        mutate(path.extrap = path.pred, spp = spp.i, year = year.i)
+        mutate(spp = spp.i, year = year.i)
     )
 
   #filter to the right list for country

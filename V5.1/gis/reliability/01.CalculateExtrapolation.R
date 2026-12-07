@@ -170,9 +170,11 @@ tmpcl <- clusterExport(cl, c("calc_extrapolation"))
 
 #1. Run function in parallel----
 print("* Calculating extrapolation *")
-mods <- parLapply(cl,
-                  X=1:nrow(loop),
-                  fun=calc_extrapolation)
+if(nrow(loop) > 0){
+  mods <- parLapply(cl,
+                    X=seq_len(nrow(loop)),
+                    fun=calc_extrapolation)
+}
 
 #CONCLUDE####
 

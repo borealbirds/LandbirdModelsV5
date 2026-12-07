@@ -218,14 +218,6 @@ loop <- sampled |>
   anti_join(done) |> 
   arrange(-year, spp, bcr)
 
-#4. Shut down if nothing left to do----
-if(nrow(loop)==0){
-  print("* Shutting down clusters *")
-  stopCluster(cl)
-  
-  if(cc){ q() }
-}
-
 #PACKAGE########
 
 #1. Export objects to clusters----
@@ -242,9 +234,11 @@ tmpcl <- clusterEvalQ(cl, {
 
 #3. Run BRT function in parallel----
 print("* Truncating *")
-truncated <- parLapply(cl,
-                      X=1:nrow(loop),
-                      fun=brt_truncate)
+if(nrow(loop) > 0){
+  truncated <- parLapply(cl,
+                        X=seq_len(nrow(loop)),
+                        fun=brt_truncate)
+}
 
 #CONCLUDE####
 

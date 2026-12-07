@@ -29,7 +29,7 @@ loop <- expand.grid(bcr = bcr.all$bcr, year=seq(1990, 2020, 5))
 #PACKAGE############
 
 #1. Set up loop ----
-for(i in 1:nrow(loop)){
+for(i in seq_len(nrow(loop))){
   
   bcr.i <- loop$bcr[i]
   year.i <- loop$year[i]
