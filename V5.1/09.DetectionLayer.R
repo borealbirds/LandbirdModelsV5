@@ -36,20 +36,26 @@ print("* Setting root file path *")
 if(cc){root <- "/scratch/ecknight/NationalModels"}
 if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
-#6. Subunit polygons----
+#6. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+template.crs <- crs(template)
+template.res <- res(template)
+template.origin <- origin(template)
+
+#7. Subunit polygons----
 bcr.country <- read_sf(file.path(root, "gis", "Subregions_unbuffered.shp"))
 
-#7. Names of bcrs ----
+#8. Names of bcrs ----
 bcrs <- bcr.country$bcr
 
-#8. Mosaic polygon----
+#9. Mosaic polygon----
 bcr.all <- st_union(bcr.country)
 
-#9. Data package ----
+#10. Data package ----
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 rm(cov, covlist, offsets)
 
-#10. Load packages on clusters----
+#11. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(sf))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
@@ -68,6 +74,10 @@ brt_sampling <- function(i){
   
   #5. Get the template raster ----
   rast.i <- rast(file.path(root, "gis", "zeros", paste0(bcr.i, ".tif")))
+
+  stopifnot(same.crs(rast.i, template.crs))
+  stopifnot(all(res(rast.i) == template.res))
+  stopifnot(all(abs(origin(rast.i) - template.origin) < 0.0001))
   
   #6. Set up bootstrap list ----
   for(k in 1:32){
@@ -140,13 +150,21 @@ brt_sampling <- function(i){
   
   #15. Name the rasters ----
   names(rast.out) <- paste0("b", seq(1:32))
+
+  stopifnot(same.crs(rast.out, template.crs))
+  stopifnot(all(res(rast.out) == template.res))
+  stopifnot(all(abs(origin(rast.out) - template.origin) < 0.0001))
   
   #16. Save raster----
   if(!(file.exists(file.path(root, "output", "09_sampling", spp.i)))){
     dir.create(file.path(root, "output", "09_sampling", spp.i))
   }
   
-  writeRaster(rast.out, filename = file.path(root, "output", "09_sampling", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")), overwrite=TRUE)
+  writeRaster(rast.out,
+              filename = file.path(root, "output", "09_sampling", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
+              overwrite=TRUE,
+              datatype="FLT4S",
+              gdal=c("COMPRESS=DEFLATE"))
   
 }
 
@@ -175,14 +193,30 @@ done <- data.frame(file.mean = list.files(file.path(root, "output", "09_sampling
 #4. Make the todo list----
 loop <- anti_join(todo, done)
 
+#5. Shut down if nothing left to do----
+if(nrow(loop)==0){
+  print("* Shutting down clusters *")
+  stopCluster(cl)
+  
+  if(cc){ q() }
+}
+
 #RUN#####
 
 #1. Export objects to clusters----
-tmpcl <- clusterExport(cl, c("loop", "bcr.all", "bcr.country", "brt_sampling", "root", "visit", "bird", "bcrlist", "birdlist", "bootlist", "bcrs"))
+tmpcl <- clusterExport(cl, c("loop", "bcr.all", "bcr.country", "brt_sampling", "root", "visit", "bird", "bcrlist", "birdlist", "bootlist", "bcrs", "template.crs", "template.res", "template.origin"))
 
 #2. Run BRT function in parallel----
 print("* Calculating sampling *")
 sampling <- parLapply(cl,
                      X=1:nrow(loop),
                      fun=brt_sampling)
+
+#CONCLUDE####
+
+#1. Close clusters----
+print("* Shutting down clusters *")
+stopCluster(cl)
+
+if(cc){ q() }
 

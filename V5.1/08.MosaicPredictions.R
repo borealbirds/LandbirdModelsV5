@@ -27,8 +27,6 @@
 
 # This script collects a list of prediction model objects that will not load and deletes them at the end of the script. The prediction script will need to be rerun for those files.
 
-#TO DO FOR V6: Fix crs. Is not perfectly consistent with CRS used in previous scripts.
-
 #PREAMBLE####
 
 #1. Load packages --------
@@ -64,8 +62,11 @@ if (!cc) {
   root <- "G:/Shared drives/BAM_NationalModels5"
 }
 
-#6. NAD83(NSRS2007)/Conus Albers projection (epsg:5072) ----
-crs <- "+proj=aea +lat_0=23 +lon_0=-96 +lat_1=29.5 +lat_2=45.5 +x_0=0 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs +type=crs"
+#6. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+template.crs <- crs(template)
+template.res <- res(template)
+template.origin <- origin(template)
 
 #8. Data package----
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
@@ -162,9 +163,6 @@ brt_mosaic <- function(i) {
       paste0(loop.i$bcr[j], ".tif")
     ))
 
-    #Add to the list for division
-    MosaicStack[[j]] <- w
-
     #8. Read in the prediction----
     p <- try(rast(loop.i$path.pred[j]))
 
@@ -172,19 +170,29 @@ brt_mosaic <- function(i) {
       break
     }
 
-    #Crop BCR 5 to south or north
-    if (loop.i$bcr[j] == "usa5" & country.i == "Alaska") {
-      p <- crop(p, project(vect(akbox), crs(p)))
-    }
-    if (loop.i$bcr[j] == "usa5" & country.i == "Lower48") {
-      p <- mask(p, project(vect(akbox), crs(p)), inverse = TRUE)
+    #Check prediction and weighting raster geometry
+    if(!compareGeom(p, w, lyrs=FALSE, stopOnError=FALSE)){
+      stop(paste0("Prediction and edge weighting rasters do not match for ", loop.i$bcr[j]))
     }
 
-    if (ext(p) != ext(w)) {
-      p <- p |>
-        resample(w) |>
-        crop(w)
+    #Crop BCR 5 to south or north
+    if (loop.i$bcr[j] == "usa5" & country.i == "Alaska") {
+      akbox.i <- project(vect(akbox), crs(p))
+      p <- crop(p, akbox.i)
+      w <- crop(w, akbox.i)
     }
+    if (loop.i$bcr[j] == "usa5" & country.i == "Lower48") {
+      akbox.i <- project(vect(akbox), crs(p))
+      p <- mask(p, akbox.i, inverse = TRUE)
+      w <- mask(w, akbox.i, inverse = TRUE)
+    }
+
+    if(!compareGeom(p, w, lyrs=FALSE, stopOnError=FALSE)){
+      stop(paste0("Cropped prediction and edge weighting rasters do not match for ", loop.i$bcr[j]))
+    }
+
+    #Add to the list for division
+    MosaicStack[[j]] <- w
 
     #9. Weight the prediction----
     SppStack[[j]] <- p * w #apply weighting to the predictions
@@ -211,6 +219,10 @@ brt_mosaic <- function(i) {
   FinalOut <- CANwideSp / (CANwideW)
   rm(CANwideW, CANwideSp)
 
+  stopifnot(same.crs(FinalOut, template.crs))
+  stopifnot(all(res(FinalOut) == template.res))
+  stopifnot(all(abs(origin(FinalOut) - template.origin) < 0.0001))
+
   #14. Save-----
   if (
     !(file.exists(file.path(root, "output", "08_mosaics", country.i, spp.i)))
@@ -230,7 +242,9 @@ brt_mosaic <- function(i) {
   writeRaster(
     FinalOut,
     path,
-    overwrite = T
+    overwrite = T,
+    datatype = "FLT4S",
+    gdal = c("COMPRESS=DEFLATE")
   )
 
   rm(FinalOut)
@@ -317,8 +331,8 @@ loop <- left_join(todo, predicted) |>
 
 #5. Get the full list of zeroed bcr raster----
 zeros <- data.frame(
-  path.zero = list.files(file.path(root, "gis", "zeros"), full.names = TRUE),
-  file.zero = list.files(file.path(root, "gis", "zeros"))
+  path.zero = list.files(file.path(root, "gis", "zeros"), pattern="*.tif", full.names = TRUE),
+  file.zero = list.files(file.path(root, "gis", "zeros"), pattern="*.tif")
 ) |>
   separate(file.zero, into = c("bcr", "tif")) |>
   dplyr::select(path.zero, bcr)
@@ -336,7 +350,8 @@ if(nrow(loop)==0){
 #1. Export objects to clusters----
 tmpcl <- clusterExport(
   cl,
-  c("loop", "zeros", "predicted", "bcr", "crs", "brt_mosaic", "root", "akbox")
+  c("loop", "zeros", "predicted", "bcr", "brt_mosaic", "root", "akbox",
+    "template.crs", "template.res", "template.origin")
 )
 
 #3. Run BRT function in parallel----

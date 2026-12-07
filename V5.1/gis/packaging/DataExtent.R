@@ -22,10 +22,13 @@ library(ks) #KDE
 #2. Set root path for data on google drive----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-#3. Load dataset ----
+#3. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+
+#4. Load dataset ----
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 
-#4. Load BCRs ----
+#5. Load BCRs ----
 bcr <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel.shp")) |> 
   st_transform(crs=5072) |>
   st_union() |> 
@@ -33,7 +36,7 @@ bcr <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel.shp")) |>
   aggregate() |> 
   fillHoles()
 
-#5. Blank raster ----
+#6. Blank raster ----
 rast<-rast(file.path(root,"PredictionRasters/AnnualClim/ERAMAP_1km_2019.tif"))
 rast[]<-0
 
@@ -93,5 +96,25 @@ Out <- Smooth |>
 plot(bcr)
 plot(Out, add=TRUE, col="red")
 
-#7. Save ----
-terra::writeVector(Out, file.path(root, "gis", "DataLimitationsMask.shp"))
+#7. Transform to output projection ----
+Out <- project(Out, crs(template))
+
+#8. Save polygon layer ----
+terra::writeVector(Out,
+                   file.path(root, "gis", "DataLimitationsMask.shp"),
+                   overwrite = TRUE)
+
+#9. Rasterize to study area template ----
+Out.raster <- rasterize(Out,
+                        template,
+                        field = 1,
+                        background = 255,
+                        touches = TRUE,
+                        filename = file.path(root, "gis", "DataLimitationsMask.tif"),
+                        overwrite = TRUE,
+                        wopt = list(datatype = "INT1U",
+                                    NAflag = 255,
+                                    gdal = c("COMPRESS=DEFLATE")))
+
+#10. Check the output grid ----
+stopifnot(compareGeom(Out.raster, template, stopOnError = FALSE))

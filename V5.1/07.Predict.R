@@ -25,6 +25,7 @@ library(gbm)
 library(parallel)
 library(Matrix)
 library(terra)
+library(sf)
 
 #2. Set species subset ----
 #set_sp <- NA
@@ -49,7 +50,15 @@ print("* Setting root file path *")
 if(cc){root <- "/scratch/ecknight/NationalModels"}
 if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
-#7. Load packages on clusters----
+#7. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+
+#8. Load buffered subunit polygons ----
+bcr.prediction <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel_Buffered.shp")) |> 
+  mutate(bcr = paste0(country, subUnit)) |> 
+  st_transform(crs(template))
+
+#9. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(gbm))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
@@ -189,14 +198,31 @@ for(i in 1:nrow(loop)){
       
       names(pred) <- paste0("b", seq(1:length(file.list)))
       
-      #11. Save model----
+#11. Crop the study area template to the subunit extent ----
+      bcr.prediction.i <- bcr.prediction |> 
+        dplyr::filter(bcr == bcr.i)
+      stopifnot(nrow(bcr.prediction.i) == 1)
+      template.i <- crop(template, vect(bcr.prediction.i), snap="out")
+
+      #12. Project predictions to the study area template ----
+      pred <- project(pred, template.i, method="bilinear") |> 
+        mask(template.i) |> 
+        mask(vect(bcr.prediction.i))
+
+      stopifnot(same.crs(pred, template))
+      stopifnot(all(res(pred) == res(template)))
+      stopifnot(all(abs(origin(pred) - origin(template)) < 0.0001))
+
+      #13. Save model----
       print("* Saving predictions *")
       if(!(file.exists(file.path(root, "output", "07_predictions", spp.i)))){
         dir.create(file.path(root, "output", "07_predictions", spp.i))
       }
       
       terra::writeRaster(pred, file=file.path(root, "output", "07_predictions", spp.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
-                         overwrite=TRUE)
+                         overwrite=TRUE,
+                         datatype="FLT4S",
+                         gdal=c("COMPRESS=DEFLATE"))
       
     }
   }

@@ -20,12 +20,15 @@ library(classInt) #jenks break for outliers
 #2. Set root path for data on google drive----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-#3. Load data ----
+#3. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+
+#4. Load data ----
 load(file.path(root, "data", "AllDetections.Rdata"))
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 rm(bcrlist, bird, bootlist, cov, covlist, offsets, visit)
 
-#4. List of species ----
+#5. List of species ----
 spp <- read.csv(file.path(root,"data","Lookups","lu_species.csv")) |> 
   dplyr::filter(species_code %in% colnames(birdlist[,-1])) |> 
   mutate(species_common_name = case_when(species_common_name=="House Wren" ~ "Northern House Wren",
@@ -212,29 +215,48 @@ for(i in 1:nrow(spp)){
   kde.sum2 <- ifel(kde.sum==0, NA, kde.sum) 
   
   #18. Smooth ----
-  kde.out <- focal(kde.sum2, w=matrix(1,25,25), fun=median) |> 
-    project("EPSG:3978") |> 
-    crop(bcr, mask=TRUE)
+  kde.native <- focal(kde.sum2, w=matrix(1,25,25), fun=median) |> 
+    crop(bcr, mask=TRUE) |> 
+    trim()
+  
+  #19. Crop the study area template to the range extent ----
+  range.ext <- as.polygons(ext(kde.native), crs=crs(kde.native)) |> 
+    project(crs(template))
+  template.i <- crop(template, range.ext, snap="out")
+  
+  #20. Project to the study area template ----
+  kde.out <- project(kde.native, template.i, method="bilinear") |> 
+    mask(template.i)
   names(kde.out) <- "range"
+  stopifnot(same.crs(kde.out, template))
+  stopifnot(all(res(kde.out) == res(template)))
+  stopifnot(all(abs(origin(kde.out) - origin(template)) < 0.0001))
   #plot(kde.out)
   
-  #19. Plot for visualization ----
+  #21. Plot for visualization ----
   kde.df <- kde.out |> 
-    aggregate(2) |> 
+    aggregate(20) |> 
     as.data.frame(xy=TRUE)
+  dat.thin1.plot <- st_transform(dat.thin1, crs(kde.out))
+  dat.thin.plot <- st_transform(dat.thin, crs(kde.out))
+  bcr.plot <- st_transform(bcr, crs(kde.out))
   
   ggplot(kde.df) +
     geom_tile(aes(x=x, y=y, fill=range), show.legend = FALSE) +
-    geom_sf(data=dat.thin1, colour="black") +
-    geom_sf(data=dat.thin, colour="grey") +
-    geom_sf(data=bcr, fill=NA, colour="grey30", linewidth=0.2) +
+    geom_sf(data=dat.thin1.plot, colour="black") +
+    geom_sf(data=dat.thin.plot, colour="grey") +
+    geom_sf(data=bcr.plot, fill=NA, colour="grey30", linewidth=0.2) +
     scale_fill_viridis_c() +
     theme_minimal()
   
   ggsave(filename = file.path(root, "gis", "ranges", "plots", paste0(spp.i, ".tif")), height = 4, width = 6, units="in")
   
-  #18. Save ----
-  writeRaster(kde.out, filename = file.path(root, "gis", "ranges", paste0(spp.i, ".tif")), overwrite=TRUE)
+  #22. Save ----
+  writeRaster(kde.out,
+              filename = file.path(root, "gis", "ranges", paste0(spp.i, ".tif")),
+              overwrite=TRUE,
+              datatype="FLT4S",
+              gdal=c("COMPRESS=DEFLATE"))
   
   cat(i, " ")
   

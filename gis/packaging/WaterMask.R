@@ -10,6 +10,9 @@ library(sf)
 
 root <- "G:/Shared drives/BAM_NationalModels5"
 
+#1. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+
 #CANADA WATER POLYGON LAYER ####
 
 #1. Read in the raw shapefile ---- 
@@ -17,11 +20,28 @@ raw_ca <- read_sf(file.path(root, "Regions", "WaterMask", "Lakes_and_Rivers", "l
 
 #2. Estimate area ----
 water_ca <- raw_ca |> 
-  mutate(area = as.numeric(st_area(raw))) |> 
+  mutate(area = as.numeric(st_area(raw_ca))) |> 
   dplyr::filter(area > 1000000) |> 
-  st_transform("EPSG:3978")
+  st_transform(crs(template))
 
-write_sf(water_ca, file.path(root, "gis", "WaterMask_Canada.shp"))
+#3. Save polygon layer ----
+write_sf(water_ca,
+         file.path(root, "gis", "WaterMask_Canada.shp"),
+         delete_layer = TRUE)
+
+#4. Rasterize to study area template ----
+water_ca.raster <- rasterize(vect(water_ca),
+                             template,
+                             field = 1,
+                             background = 255,
+                             touches = TRUE,
+                             filename = file.path(root, "gis", "WaterMask_Canada.tif"),
+                             overwrite = TRUE,
+                             wopt = list(datatype = "INT1U",
+                                         NAflag = 255,
+                                         gdal = c("COMPRESS=DEFLATE")))
+
+stopifnot(compareGeom(water_ca.raster, template, stopOnError = FALSE))
 
 #US WATER POLYGON LAYER #########
 
@@ -33,7 +53,7 @@ raw_ak <- read_sf(path_ak, "hydro_3dhp_all_waterbody")
 #2. Filter by area ----
 use_ak <- raw_ak |> 
   dplyr::filter(areasqkm >= 1, featuretypelabel %in% c("Lake", "River")) |> 
-  st_transform("EPSG:3978")
+  st_transform(crs(template))
 rm(raw_ak)
 
 #3. Read the raw conus shapefile ----
@@ -44,7 +64,7 @@ raw_us <- read_sf(path_us, "hydro_3dhp_all_waterbody")
 #4. Filter by area ----
 use_us <- raw_us |> 
   dplyr::filter(areasqkm >= 1, featuretypelabel %in% c("Lake", "River")) |> 
-  st_transform("EPSG:3978")
+  st_transform(crs(template))
 rm(raw_us)
 
 #5. Put together ----
@@ -53,4 +73,21 @@ water_us <- rbind(use_ak, use_us) |>
   dplyr::select(id, name, type, areasqkm) |> 
   st_zm(drop=TRUE, what = "ZM")
 
-write_sf(water_us, file.path(root, "gis", "WaterMask_US.shp"))
+#6. Save polygon layer ----
+write_sf(water_us,
+         file.path(root, "gis", "WaterMask_US.shp"),
+         delete_layer = TRUE)
+
+#7. Rasterize to study area template ----
+water_us.raster <- rasterize(vect(water_us),
+                             template,
+                             field = 1,
+                             background = 255,
+                             touches = TRUE,
+                             filename = file.path(root, "gis", "WaterMask_US.tif"),
+                             overwrite = TRUE,
+                             wopt = list(datatype = "INT1U",
+                                         NAflag = 255,
+                                         gdal = c("COMPRESS=DEFLATE")))
+
+stopifnot(compareGeom(water_us.raster, template, stopOnError = FALSE))

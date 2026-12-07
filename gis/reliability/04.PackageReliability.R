@@ -16,11 +16,14 @@ library(terra)
 #2. Root file path----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-#3. Subunit polygons----
-bcr.all <- read_sf(file.path(root, "gis", "Subregions_unbuffered.shp")) |> 
-  st_transform("EPSG:3978")
+#3. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
 
-#4. Make a todo list ----
+#4. Subunit polygons----
+bcr.all <- read_sf(file.path(root, "gis", "Subregions_unbuffered.shp")) |> 
+  st_transform(crs(template))
+
+#5. Make a todo list ----
 loop <- expand.grid(bcr = bcr.all$bcr, year=seq(1990, 2020, 5))
 
 #PACKAGE############
@@ -45,21 +48,33 @@ for(i in 1:nrow(loop)){
   train.mean <- mean(train.i)
   test.mean <- mean(test.i)
   
-  #3. Stack & tidy ----
+  #5. Crop the study area template to the subunit extent ----
+  template.i <- crop(template, vect(bcr), snap="out")
+
+  #6. Stack, project, & tidy ----
   out <- c(extrap.mean, train.mean, test.mean) |> 
-    project("EPSG:3978") |> 
-    crop(bcr, mask=TRUE)
+    project(template.i, method="bilinear") |> 
+    mask(template.i) |> 
+    mask(vect(bcr))
+
+  stopifnot(same.crs(out, template))
+  stopifnot(all(res(out) == res(template)))
+  stopifnot(all(abs(origin(out) - origin(template)) < 0.0001))
   
-  #4. Fix names ----
+  #7. Fix names ----
   names(out) <- c("extrapolation", "samplingdensity_train", "samplingdensity_test")
   
-  #5. Make folder as needed ----
+  #8. Make folder as needed ----
   if(!(file.exists(file.path(root, "output", "11_packaged", "Sampling", bcr.i)))){
     dir.create(file.path(root, "output", "11_packaged", "Sampling", bcr.i))
   }
   
-  #6. Save
-  writeRaster(out, file.path(root, "output", "11_packaged", "Sampling", bcr.i, paste0(bcr.i, "_", year.i, ".tif")), overwrite=T)
+  #9. Save
+  writeRaster(out,
+              file.path(root, "output", "11_packaged", "Sampling", bcr.i, paste0(bcr.i, "_", year.i, ".tif")),
+              overwrite=T,
+              datatype="FLT4S",
+              gdal=c("COMPRESS=DEFLATE"))
   
   cat(i, "  ")
   

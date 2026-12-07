@@ -16,7 +16,7 @@
 
 # 4) Each averaged raster is also masked by water bodies, given that we are modelling landbirds.
 
-# This script also transforms from 5072 to 102001 due to changes in projection decisions part way through the modelling process. Future versions will not require this step because they should use 102001 from the onset.
+# All raster inputs are aligned to the common ESRI:102001 study area template before this script is run.
 
 #PREAMBLE############################
 
@@ -45,27 +45,25 @@ print("* Setting root file path *")
 if(cc){root <- "/scratch/ecknight/NationalModels"}
 if(!cc){root <- "G:/Shared drives/BAM_NationalModels5"}
 
-#6. Get the water layer----
-print("* Getting water layer *")
-water_ca <- read_sf(file.path(root, "gis", "WaterMask_Canada.shp")) |> 
-  st_transform("ESRI:102001")
-water_us <- read_sf(file.path(root, "gis", "WaterMask_US.shp")) |> 
-  st_transform("ESRI:102001")
+#6. Set aligned raster paths ----
+template.path <- file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif")
+water.ca.path <- file.path(root, "gis", "WaterMask_Canada.tif")
+water.us.path <- file.path(root, "gis", "WaterMask_US.tif")
+limit.path <- file.path(root, "gis", "DataLimitationsMask.tif")
 
-#7. Subunit polygons----
+#7. Load study area template ----
+template.check <- rast(template.path)
+
+#8. Subunit polygons----
 print("* Getting bcrs *")
 bcr.country <- read_sf(file.path(root, "gis", "Subregions_Mosaics_EPSG3978.shp")) |> 
-  st_transform("ESRI:102001")
+  st_transform(crs(template.check))
 
-#8. Load packages on clusters----
+#9. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(sf))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
 tmpcl <- clusterEvalQ(cl, library(terra))
-
-#9. Data limit mask ----
-limit <- read_sf(file.path(root, "gis", "DataLimitationsMask.shp")) |> 
-  st_transform("ESRI:102001")
 
 #10. Truncation values ----
 load(file.path(root, "data", "SpeciesPredictionTruncationValues.Rdata"))
@@ -111,10 +109,13 @@ brt_truncate <- function(i){
   }
   
   #4. Read in the predictions----
-  rast.i <- try(rast(files.i$predpath) |> 
-                  terra::project("ESRI:102001", res=1000))
+  rast.i <- try(rast(files.i$predpath))
   
   if(inherits(rast.i, "try-error")){return(NULL)}
+
+  stopifnot(same.crs(rast.i, template))
+  stopifnot(all(res(rast.i) == res(template)))
+  stopifnot(all(abs(origin(rast.i) - origin(template)) < 0.0001))
   
   #5. Truncate by density quantile ----
   
@@ -137,27 +138,46 @@ brt_truncate <- function(i){
   rm(truncate.i)
   
   #7. Mask outside range----
-  range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif"))) |> 
-    terra::project("ESRI:102001", res=1000) |> 
-    resample(truncate2.i)
+  range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif")))
+
+  stopifnot(same.crs(range.i, template))
+  stopifnot(all(res(range.i) == res(template)))
+  stopifnot(all(abs(origin(range.i) - origin(template)) < 0.0001))
+
+  range.i <- range.i |> 
+    crop(truncate2.i) |> 
+    extend(truncate2.i)
+
+  stopifnot(compareGeom(range.i, truncate2.i, lyrs=FALSE, stopOnError=FALSE))
   
   mask.i <- truncate2.i * range.i
   mask.i[is.na(mask.i)] <- 0
   rm(range.i, truncate2.i)
   
-  #8. Mask by water and NA layer ----
+  #8. Crop to subunit ----
   out.i <- mask.i |> 
-    crop(vect(sf.i), mask=TRUE) |> 
-    crop(vect(limit), mask=TRUE) |> 
-    mask(vect(water), inverse=TRUE)
+    crop(vect(sf.i), mask=TRUE)
   rm(mask.i)
+
+  #9. Crop aligned masks to output extent ----
+  limit.i <- crop(limit, out.i)
+  water.i <- crop(water, out.i)
+
+  #10. Mask by water and NA layer ----
+  out.i <- out.i |> 
+    mask(limit.i) |> 
+    mask(water.i, inverse=TRUE)
+
+  stopifnot(same.crs(out.i, template))
+  stopifnot(all(res(out.i) == res(template)))
+  stopifnot(all(abs(origin(out.i) - origin(template)) < 0.0001))
   
-  #9. Add some attributes----
+  #11. Add some attributes----
   attr(out.i, "species") <- spp.i
   attr(out.i, "subunit") <- bcr.i
   attr(out.i, "year") <- year.i
   
-  #10. Make folders as needed-----
+  #12. Make folders as needed-----
   if(!(file.exists(file.path(root, "output", "10_truncated", spp.i)))){
     dir.create(file.path(root, "output", "10_truncated", spp.i))
   }
@@ -166,8 +186,12 @@ brt_truncate <- function(i){
     dir.create(file.path(root, "output", "10_truncated", spp.i, bcr.i))
   }
   
-  #11. Save----
-  writeRaster(out.i, filename = file.path(root, "output", "10_truncated", spp.i, bcr.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")), overwrite=TRUE, datatype = "FLT4S")
+  #13. Save----
+  writeRaster(out.i,
+              filename = file.path(root, "output", "10_truncated", spp.i, bcr.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
+              overwrite=TRUE,
+              datatype="FLT4S",
+              gdal=c("COMPRESS=DEFLATE"))
   
 }
 
@@ -192,8 +216,7 @@ done <- data.frame(file = list.files(file.path(root, "output", "10_truncated"), 
 #remove species that we are omitting for now
 loop <- sampled |> 
   anti_join(done) |> 
-  arrange(-year, spp, bcr) |> 
-  dplyr::filter(!bcr %in% c("Alaska", "Canada", "Lower48"))
+  arrange(-year, spp, bcr)
 
 #4. Shut down if nothing left to do----
 if(nrow(loop)==0){
@@ -206,9 +229,18 @@ if(nrow(loop)==0){
 #PACKAGE########
 
 #1. Export objects to clusters----
-tmpcl <- clusterExport(cl, c("loop", "sampled", "bcr.country", "root", "water_ca", "water_us", "limit", "q.out"))
+tmpcl <- clusterExport(cl, c("loop", "sampled", "bcr.country", "root", "q.out",
+                             "template.path", "water.ca.path", "water.us.path", "limit.path"))
 
-#2. Run BRT function in parallel----
+#2. Load aligned rasters on workers ----
+tmpcl <- clusterEvalQ(cl, {
+  template <- rast(template.path)
+  water_ca <- rast(water.ca.path)
+  water_us <- rast(water.us.path)
+  limit <- rast(limit.path)
+})
+
+#3. Run BRT function in parallel----
 print("* Truncating *")
 truncated <- parLapply(cl,
                       X=1:nrow(loop),

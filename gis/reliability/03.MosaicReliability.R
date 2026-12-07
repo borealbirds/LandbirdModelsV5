@@ -16,10 +16,13 @@ library(terra)
 #2. Root file path----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-#3. Get overlap raster----
+#3. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+
+#4. Get overlap raster----
 MosaicOverlap <- rast(file.path(root, "gis", "ModelOverlap.tif"))
 
-#4. List of rasters----
+#5. List of rasters----
 extrap <- data.frame(
   file = list.files(
     file.path(root, "gis", "extrapolation"),
@@ -81,7 +84,7 @@ akbox <- st_as_sfc(st_bbox(
 bcr.can <- bcr.country |>
   dplyr::filter(country == "can") |>
   st_union() |>
-  st_transform("EPSG:3978") |>
+  st_transform(crs(template)) |>
   vect() |>
   aggregate() |>
   fillHoles() |>
@@ -91,7 +94,7 @@ bcr.ak <- bcr.country |>
   dplyr::filter(bcr %in% c("usa41423", "usa2", "usa40", "usa43", "usa5")) |>
   st_crop(akbox) |>
   st_union() |>
-  st_transform("EPSG:3978") |>
+  st_transform(crs(template)) |>
   vect() |>
   aggregate() |>
   fillHoles() |>
@@ -114,7 +117,7 @@ bcr.48 <- bcr.country |>
   ) |>
   st_difference(akbox) |>
   st_union() |>
-  st_transform("EPSG:3978") |>
+  st_transform(crs(template)) |>
   vect() |>
   aggregate() |>
   fillHoles() |>
@@ -151,7 +154,7 @@ done <- data.frame(
 loop <- todo |>
   anti_join(done)
 
-for (i in 2:nrow(loop)) {
+for (i in seq_len(nrow(loop))) {
   year.i <- loop$year[i]
   country.i <- loop$bcr[i]
 
@@ -211,27 +214,39 @@ for (i in 2:nrow(loop)) {
     sprc() |>
     mosaic(fun = "sum")
 
-  #5. Fix extent of overlap raster----
-  overlap.i <- resample(MosaicOverlap, mosaic.extrap[[1]])
+  #5. Match overlap raster to reliability layers----
+  if(same.crs(MosaicOverlap, mosaic.extrap[[1]])){
+    overlap.i <- resample(MosaicOverlap, mosaic.extrap[[1]], method="near")
+  } else {
+    overlap.i <- project(MosaicOverlap, mosaic.extrap[[1]], method="near")
+  }
 
   #6. Divide extrapolation layers by number of overlaps, average -----
   mean.extrap <- mean(mosaic.extrap / overlap.i, na.rm = TRUE)
   mean.train <- mean(mosaic.train / overlap.i, na.rm = TRUE)
   mean.test <- mean(mosaic.test / overlap.i, na.rm = TRUE)
 
-  #7. Stack and crop ----
-  out <- c(mean.extrap, mean.train, mean.test) |>
-    project("EPSG:3978") |>
-    crop(bcr, mask = TRUE)
+  #7. Crop the study area template to the mosaic extent ----
+  template.i <- crop(template, vect(bcr), snap="out")
 
-  #8. Fix names ----
+  #8. Stack, project, and crop ----
+  out <- c(mean.extrap, mean.train, mean.test) |>
+    project(template.i, method="bilinear") |>
+    mask(template.i) |>
+    mask(vect(bcr))
+
+  stopifnot(same.crs(out, template))
+  stopifnot(all(res(out) == res(template)))
+  stopifnot(all(abs(origin(out) - origin(template)) < 0.0001))
+
+  #9. Fix names ----
   names(out) <- c(
     "extrapolation",
     "samplingdensity_train",
     "samplingdensity_test"
   )
 
-  #9. Make folder as needed ----
+  #10. Make folder as needed ----
   if (
     !(file.exists(file.path(
       root,
@@ -250,7 +265,7 @@ for (i in 2:nrow(loop)) {
     ))
   }
 
-  #10. Save
+  #11. Save
   writeRaster(
     out,
     file.path(
@@ -261,7 +276,9 @@ for (i in 2:nrow(loop)) {
       country.i,
       paste0(country.i, "_", year.i, ".tif")
     ),
-    overwrite = T
+    overwrite = T,
+    datatype = "FLT4S",
+    gdal = c("COMPRESS=DEFLATE")
   )
 
   cat(i, "  ")

@@ -53,18 +53,17 @@ if (!cc) {
   root <- "G:/Shared drives/BAM_NationalModels5"
 }
 
-#6. Load packages on clusters----
+#6. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+template.crs <- crs(template)
+template.res <- res(template)
+template.origin <- origin(template)
+
+#7. Load packages on clusters----
 print("* Loading packages on workers *")
 tmpcl <- clusterEvalQ(cl, library(sf))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
 tmpcl <- clusterEvalQ(cl, library(terra))
-
-#7. Subunit polygons----
-bcr.country <- read_sf(file.path(
-  root,
-  "gis",
-  "Subregions_Mosaics_EPSG3978.shp"
-))
 
 #FUNCTION###########
 
@@ -73,10 +72,6 @@ brt_package <- function(i) {
   spp.i <- loop$spp[i]
   year.i <- loop$year[i]
   bcr.i <- loop$bcr[i]
-
-  #2. Get the BCR boundary & correct water mask ----
-  sf.i <- bcr.country |>
-    dplyr::filter(bcr == bcr.i)
 
   #4. Read in the predictions----
   rast.i <- try(rast(file.path(
@@ -112,13 +107,21 @@ brt_package <- function(i) {
   }
 
   #13. Calculate mean sampling distance----
-  samplemn.i <- app(sample.i, mean, na.rm = TRUE) |>
-    project("EPSG:3978", res = 1000) |>
-    crop(vect(sf.i), mask = TRUE) |>
-    resample(mn.i) |>
+  samplemn.i <- app(sample.i, mean, na.rm = TRUE)
+
+  stopifnot(same.crs(samplemn.i, template.crs))
+  stopifnot(all(res(samplemn.i) == template.res))
+  stopifnot(all(abs(origin(samplemn.i) - template.origin) < 0.0001))
+
+  #14. Match prediction extent ----
+  samplemn.i <- samplemn.i |> 
+    crop(mn.i) |> 
+    extend(mn.i) |> 
     mask(mn.i)
 
-  #14. Stack again ----
+  stopifnot(compareGeom(samplemn.i, mn.i, lyrs=FALSE, stopOnError=FALSE))
+
+  #15. Stack again ----
   out.i <- c(mn.i, sd.i, samplemn.i)
   names(out.i) <- c("mean", "standard_deviation", "detection_distance")
 
@@ -148,7 +151,8 @@ brt_package <- function(i) {
       paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
     ),
     overwrite = TRUE,
-    datatype = "FLT4S"
+    datatype = "FLT4S",
+    gdal = c("COMPRESS=DEFLATE")
   )
 }
 
@@ -227,7 +231,7 @@ if (nrow(loop) == 0) {
 #PACKAGE########
 
 #1. Export objects to clusters----
-tmpcl <- clusterExport(cl, c("root", "loop", "bcr.country"))
+tmpcl <- clusterExport(cl, c("root", "loop", "template.crs", "template.res", "template.origin"))
 
 #2. Run BRT function in parallel----
 print("* Packaging *")

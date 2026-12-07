@@ -12,10 +12,8 @@
 # 3. Distance-weighting rasters for every BCR (decreasing weight toward edge)
 # These outputs are generic and are used within species-prediction mosaic code 
 # Distance weighting uses approach by Dominic Roye (dominicroye.github.io)
-# All outputs go into "MosaicWeighting" folder
+# All raster outputs are aligned to the common ESRI:102001 study area template.
 # Note: use latest version of Terra. terra::mosaic function has bug between 7-29 & 7-39 (https://github.com/rspatial/terra/issues/1262)
-
-#TO DO FOR V6: Fix crs as EPSG:5072. Is not perfectly consistent with CRS used in previous scripts.
 
 #PREAMBLE##########
 
@@ -24,36 +22,32 @@ library(sf)
 library(tidyverse)
 library(terra)
 
-#2. NAD83(NSRS2007)/Conus Albers projection (epsg:5072) ----
-crs <- "+proj=aea +lat_0=23 +lon_0=-96 +lat_1=29.5 +lat_2=45.5 +x_0=0 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs +type=crs"
-
-#3. Set file paths ----
+#2. Set file paths ----
 root <- "G:/Shared drives/BAM_NationalModels5"
+
+#3. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
 
 #4. Read in buffered and merged region shapefile----
 bcr <- read_sf(file.path(root, "Regions", "BAM_BCR_NationalModel_Buffered.shp")) |> 
-  mutate(bcr = paste0(country, subUnit))
+  mutate(bcr = paste0(country, subUnit)) |> 
+  st_transform(crs(template))
 
 #OVERLAP#######
 
-#1. Get extent -----
-#can use any prediction raster
-Baselayer<-terra::rast(file.path(root, "PredictionRasters/ClimateNormal/AHM_1km.tif"))
-Baselayer[!is.na(Baselayer)] <- 1
-e <- ext(Baselayer) 
-
-#2. Set up BCR loop----
-overlap <- c()
-for (i in (1:nrow(bcr))) {
+#1. Set up BCR loop----
+overlap <- list()
+for (i in 1:nrow(bcr)) {
   
-  #3. Get the BCR shapefile----
+  #2. Get the BCR shapefile----
   bcr.i <- bcr[i,]
   
+  #3. Crop the study area template----
+  template.i <- crop(template, vect(bcr.i), snap="out")
+  
   #4. Make it a raster----
-  overlap[[i]] <- Baselayer |>
-    project(crs)  |>
-    crop(e) |>
-    mask(bcr.i) 
+  overlap[[i]] <- template.i |> 
+    mask(vect(bcr.i))
   
 }
 
@@ -62,8 +56,13 @@ for (i in (1:nrow(bcr))) {
 overlap_sum <- sprc(overlap) |> 
   mosaic(fun="sum")  
 
-#6. Combine the two----
-writeRaster(overlap_sum, file.path(root, "gis","ModelOverlap.tif"), overwrite=TRUE)
+#6. Save----
+writeRaster(overlap_sum,
+            file.path(root, "gis", "ModelOverlap.tif"),
+            overwrite=TRUE,
+            datatype="INT1U",
+            NAflag=255,
+            gdal=c("COMPRESS=DEFLATE"))
 
 #DISTANCE TO EDGE######
 
@@ -73,39 +72,52 @@ for(i in 1:nrow(bcr)){
   #2. Get the BCR shapefile----
   bcr.i <- bcr[i,]
   
-  #3. Make fishnet----
+  #3. Crop the study area template----
+  template.i <- template |> 
+    crop(vect(bcr.i), snap="out") |> 
+    mask(vect(bcr.i))
+  
+  #4. Aggregate the template to 10 km for distance calculations----
+  template.10 <- aggregate(template.i, fact=10, fun="mean", na.rm=TRUE)
+  
+  #5. Make fishnet----
   #(10km2 to speed processing - could make this finer)
-  grid <- st_make_grid(bcr.i, cellsize = 10000, what = "centers") |> 
-    st_intersection(bcr.i)
+  grid <- as.points(template.10, na.rm=TRUE) |> 
+    st_as_sf()
   
   #6. Polygon -> line----
-  bcr.line <- st_cast(bcr.i, "MULTILINESTRING")
+  bcr.line <- st_boundary(bcr.i)
   
   #7. Get distance from the edge for each point----
   dist <- st_distance(bcr.line, grid)
   
-  #8. Dataframe as proportion of max distance----
-  df <- data.frame(dist = as.vector(dist)/as.vector(max(dist)),
-                   st_coordinates(grid))
+  #8. Add distance as proportion of max distance----
+  grid$dist <- as.vector(dist)/as.vector(max(dist))
   
-  #9. Rasterize + match resolution----
-  r <- terra::rast(resolution = 10000, ext = ext(bcr.line), crs = crs)
+  #9. Rasterize + match template----
+  dist_raster <- rasterize(vect(grid), template.10, "dist", fun="mean") |> 
+    resample(template.i, method="bilinear") |> 
+    mask(template.i)
   
-  dist_sf <- st_as_sf(df, coords = c("X", "Y")) |> 
-    st_set_crs(crs)
-  
-  dist_raster <- rasterize(dist_sf, r, "dist", fun = mean) |> 
-    terra::disagg(fact=10, method="bilinear")
+  stopifnot(same.crs(dist_raster, template))
+  stopifnot(all(res(dist_raster) == res(template)))
+  stopifnot(all(abs(origin(dist_raster) - origin(template)) < 0.0001))
   
   #10. Save----
-  writeRaster(dist_raster, file.path(root, "gis", "edgeweights", paste0(bcr.i$bcr, ".tif")), overwrite=TRUE)
+  writeRaster(dist_raster,
+              file.path(root, "gis", "edgeweights", paste0(bcr.i$bcr, ".tif")),
+              overwrite=TRUE,
+              datatype="FLT4S",
+              gdal=c("COMPRESS=DEFLATE"))
   
   cat("Finished", i, "of", nrow(bcr), "BCRs \n")
   
 }
 
 #11. Check it----
-check <- list.files(file.path(root, "gis", "edgeweights"), full.names = TRUE)[-c(17, 30)] |> 
+check <- list.files(file.path(root, "gis", "edgeweights"),
+                    pattern="*.tif",
+                    full.names=TRUE) |> 
   lapply(rast) |> 
   sprc() |> 
   mosaic(fun="sum")

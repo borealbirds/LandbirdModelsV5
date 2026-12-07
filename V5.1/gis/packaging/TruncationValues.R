@@ -19,13 +19,16 @@ library(sf)
 #2. Set root path for data on google drive----
 root <- "G:/Shared drives/BAM_NationalModels5"
 
-#3. Load dataset ----
+#3. Load study area template ----
+template <- rast(file.path(root, "gis", "StudyAreaTemplate_ESRI102001_1km.tif"))
+
+#4. Load dataset ----
 load(file.path(root, "data", "04_NM5.1_data_stratify.Rdata"))
 
-#4. Load corrections ----
+#5. Load corrections ----
 load(file.path(root, "data", "02_NM5.1_corrections.Rdata"))
 
-#5. Get species list ----
+#6. Get species list ----
 spp <- colnames(birdlist |> dplyr::select(-bcr))
 
 #GET UPPER TRUNCATION VALUES #########
@@ -113,34 +116,35 @@ mosaiced <- data.frame(file = list.files(file.path(root, "output", "08_mosaics")
   dplyr::filter(year==2020)
 
 #2. Data limit mask ----
-limit <- read_sf(file.path(root, "gis", "DataLimitationsMask.shp")) |> 
-  st_transform("EPSG:3978") |> 
-  vect()
+limit <- rast(file.path(root, "gis", "DataLimitationsMask.tif"))
 
 #6. Get the water layer----
 print("* Getting water layer *")
-water_ca <- vect(read_sf(file.path(root, "gis", "WaterMask_Canada.shp")))
-water_us <- vect(read_sf(file.path(root, "gis", "WaterMask_US.shp")))
+water_ca <- rast(file.path(root, "gis", "WaterMask_Canada.tif"))
+water_us <- rast(file.path(root, "gis", "WaterMask_US.tif"))
 
 #2. Set up dataframe ----
-previous <- try(load(file.path(root, "data", "SpeciesPredictionTruncationValues.Rdata"))
-)
-if(inherits(previous, "try-error")){
+previous.file <- file.path(root, "data", "SpeciesPredictionTruncationValues.Rdata")
+if(!file.exists(previous.file)){
   l.out <- data.frame()
-  loop <- spp} else {
+  loop <- spp
+} else {
+    previous <- new.env()
+    load(previous.file, envir=previous)
+    l.out <- previous$l.out
     loop <- spp[!spp %in% l.out$spp]
   }
 
 #3. Take inventory ----
 
 
-for(i in 1:length(loop)){
+for(i in seq_along(loop)){
   
   spp.i <- loop[i]
   
   #3. Get truncation from above ----
   #Need this to get the pop total
-  qsp <- q.out[q.out$spp==spp.i,]$q
+  qsp <- q.out[q.out$spp==spp.i,]$densmax
   
   #4. Get the available mosaics ----
   mosaiced.i <- dplyr::filter(mosaiced, spp==spp.i)
@@ -151,17 +155,23 @@ for(i in 1:length(loop)){
     can.i <- rast(file.path(root, "output", "08_mosaics/Canada",
                                 spp.i, paste0(spp.i, "_2020.tif"))) |> 
                    clamp(upper = qsp, values=TRUE) |> 
-                   app(mean, na.rm=TRUE) |> 
-      project("EPSG:3978")
+                   app(mean, na.rm=TRUE)
+
+    stopifnot(same.crs(can.i, template))
+    stopifnot(all(res(can.i) == res(template)))
+    stopifnot(all(abs(origin(can.i) - origin(template)) < 0.0001))
     
     canq <- global(can.i, quantile, probs=0.999, na.rm=TRUE)[1,1]
     
     range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif"))) |> 
-      resample(can.i)
+      crop(can.i) |> 
+      extend(can.i)
+
+    stopifnot(compareGeom(range.i, can.i, lyrs=FALSE, stopOnError=FALSE))
     
-    canmask.i <- clamp(can.i, upper=q99, values=TRUE)*range.i |> 
-      mask(limit) |> 
-      mask(water, inverse=TRUE)
+    canmask.i <- clamp(can.i, upper=canq, values=TRUE)*range.i |> 
+      mask(crop(limit, can.i)) |> 
+      mask(crop(water_ca, can.i), inverse=TRUE)
     
     canvals <- values(canmask.i, na.rm=TRUE)
   } else {
@@ -172,17 +182,23 @@ for(i in 1:length(loop)){
     ak.i <- rast(file.path(root, "output", "08_mosaics/Alaska",
                             spp.i, paste0(spp.i, "_2020.tif"))) |> 
       clamp(upper = qsp, values=TRUE) |> 
-      app(mean, na.rm=TRUE) |> 
-      project("EPSG:3978")
+      app(mean, na.rm=TRUE)
+
+    stopifnot(same.crs(ak.i, template))
+    stopifnot(all(res(ak.i) == res(template)))
+    stopifnot(all(abs(origin(ak.i) - origin(template)) < 0.0001))
     
     akq <- global(ak.i, quantile, probs=0.999, na.rm=TRUE)[1,1]
     
     range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif"))) |> 
-      resample(ak.i)
+      crop(ak.i) |> 
+      extend(ak.i)
+
+    stopifnot(compareGeom(range.i, ak.i, lyrs=FALSE, stopOnError=FALSE))
     
-    akmask.i <- clamp(ak.i, upper=q99, values=TRUE)*range.i |> 
-      mask(limit) |> 
-      mask(water, inverse=TRUE)
+    akmask.i <- clamp(ak.i, upper=akq, values=TRUE)*range.i |> 
+      mask(crop(limit, ak.i)) |> 
+      mask(crop(water_us, ak.i), inverse=TRUE)
     
     akvals <- values(akmask.i, na.rm=TRUE)
     if(length(akvals)==0){akvals <- c(0)}
@@ -194,17 +210,23 @@ for(i in 1:length(loop)){
     l48.i <- rast(file.path(root, "output", "08_mosaics/Lower48",
                             spp.i, paste0(spp.i, "_2020.tif"))) |> 
       clamp(upper = qsp, values=TRUE) |> 
-      app(mean, na.rm=TRUE) |> 
-      project("EPSG:3978")
+      app(mean, na.rm=TRUE)
+
+    stopifnot(same.crs(l48.i, template))
+    stopifnot(all(res(l48.i) == res(template)))
+    stopifnot(all(abs(origin(l48.i) - origin(template)) < 0.0001))
     
     l48q <- global(l48.i, quantile, probs=0.999, na.rm=TRUE)[1,1]
     
     range.i <- rast(file.path(root, "gis", "ranges", paste0(spp.i, ".tif"))) |> 
-      resample(l48.i)
+      crop(l48.i) |> 
+      extend(l48.i)
+
+    stopifnot(compareGeom(range.i, l48.i, lyrs=FALSE, stopOnError=FALSE))
     
-    l48mask.i <- clamp(l48.i, upper=q99, values=TRUE)*range.i |> 
-      mask(limit) |> 
-      mask(water, inverse=TRUE)
+    l48mask.i <- clamp(l48.i, upper=l48q, values=TRUE)*range.i |> 
+      mask(crop(limit, l48.i)) |> 
+      mask(crop(water_us, l48.i), inverse=TRUE)
     
     l48vals <- values(l48mask.i, na.rm=TRUE)
     if(length(l48vals)==0){l48vals <- c(0)}
