@@ -33,10 +33,10 @@ library(Matrix)
 
 #2. Determine if testing and on local or cluster----
 test <- FALSE
-cc <- FALSE
+cc <- TRUE
 
 #3. Set cores for local vs cluster----
-if(cc){ cores <- 16 }
+if(cc){ cores <- 48 }
 if(!cc | test){ cores <- 8}
 
 #4. Create and register clusters----
