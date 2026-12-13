@@ -59,13 +59,6 @@ tmpcl <- clusterEvalQ(cl, library(sf))
 tmpcl <- clusterEvalQ(cl, library(tidyverse))
 tmpcl <- clusterEvalQ(cl, library(terra))
 
-#7. Subunit polygons----
-bcr.country <- read_sf(file.path(
-  root,
-  "gis",
-  "Subregions_Mosaics_EPSG3978.shp"
-))
-
 #FUNCTION###########
 
 #1. Set up the loop----
@@ -73,10 +66,6 @@ brt_package <- function(i) {
   spp.i <- loop$spp[i]
   year.i <- loop$year[i]
   bcr.i <- loop$bcr[i]
-
-  #2. Get the BCR boundary & correct water mask ----
-  sf.i <- bcr.country |>
-    dplyr::filter(bcr == bcr.i)
 
   #4. Read in the predictions----
   rast.i <- try(rast(file.path(
@@ -112,11 +101,16 @@ brt_package <- function(i) {
   }
 
   #13. Calculate mean sampling distance----
-  samplemn.i <- app(sample.i, mean, na.rm = TRUE) |>
-    project("EPSG:3978", res = 1000) |>
-    crop(vect(sf.i), mask = TRUE) |>
-    resample(mn.i) |>
+  samplemn.i <- app(sample.i, mean, na.rm = TRUE)
+  samplemn.i[is.nan(samplemn.i)] <- NA_real_
+
+  #Project the existing sampling layer directly to the prediction grid
+  samplemn.i <- project(samplemn.i,
+                        mn.i,
+                        method="bilinear") |>
     mask(mn.i)
+
+  stopifnot(compareGeom(samplemn.i, mn.i, lyrs=FALSE, stopOnError=FALSE))
 
   #14. Stack again ----
   out.i <- c(mn.i, sd.i, samplemn.i)
@@ -148,7 +142,8 @@ brt_package <- function(i) {
       paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
     ),
     overwrite = TRUE,
-    datatype = "FLT4S"
+    datatype = "FLT4S",
+    gdal = c("COMPRESS=DEFLATE")
   )
 }
 
@@ -214,24 +209,16 @@ loop <- sampled |>
   anti_join(done) |>
   arrange(-year, spp, bcr)
 
-#4. Shut down if nothing left to do----
-if (nrow(loop) == 0) {
-  print("* Shutting down clusters *")
-  stopCluster(cl)
-
-  if (cc) {
-    q()
-  }
-}
-
 #PACKAGE########
 
 #1. Export objects to clusters----
-tmpcl <- clusterExport(cl, c("root", "loop", "bcr.country"))
+tmpcl <- clusterExport(cl, c("root", "loop"))
 
 #2. Run BRT function in parallel----
 print("* Packaging *")
-packaged <- parLapply(cl, X = 1:nrow(loop), fun = brt_package)
+if(nrow(loop) > 0){
+  packaged <- parLapply(cl, X = seq_len(nrow(loop)), fun = brt_package)
+}
 
 #CONCLUDE####
 
