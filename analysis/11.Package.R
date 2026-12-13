@@ -28,7 +28,7 @@ library(sf)
 library(parallel)
 
 #2. Determine if on local or cluster----
-cc <- FALSE
+cc <- TRUE
 
 #3. Set nodes for local vs cluster----
 if (cc) {
@@ -67,18 +67,37 @@ brt_package <- function(i) {
   year.i <- loop$year[i]
   bcr.i <- loop$bcr[i]
 
-  #4. Read in the predictions----
-  rast.i <- try(rast(file.path(
+  prediction.path <- file.path(
     root,
-    "output", "5.0",
+    "output",
+    "5.0",
     "10_truncated",
     spp.i,
     bcr.i,
     paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
-  )))
+  )
+
+  sampling.path <- file.path(
+    root,
+    "output",
+    "5.0",
+    "09_sampling",
+    spp.i,
+    paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
+  )
+
+  #4. Read in the predictions----
+  rast.i <- try(rast(prediction.path), silent = TRUE)
 
   if (inherits(rast.i, "try-error")) {
-    return(NULL)
+    return(list(
+      status = "READ_PREDICTION_FAILED",
+      spp = spp.i,
+      bcr = bcr.i,
+      year = year.i,
+      path = prediction.path,
+      message = as.character(rast.i)
+    ))
   }
 
   #6. Calculate mean----
@@ -88,16 +107,17 @@ brt_package <- function(i) {
   sd.i <- app(rast.i, sd, na.rm = TRUE)
 
   #12. Read in the sampling distance layers----
-  sample.i <- try(rast(file.path(
-    root,
-    "output", "5.0",
-    "09_sampling",
-    spp.i,
-    paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
-  )))
+  sample.i <- try(rast(sampling.path), silent = TRUE)
 
   if (inherits(sample.i, "try-error")) {
-    return(NULL)
+    return(list(
+      status = "READ_SAMPLING_FAILED",
+      spp = spp.i,
+      bcr = bcr.i,
+      year = year.i,
+      path = sampling.path,
+      message = as.character(sample.i)
+    ))
   }
 
   #13. Calculate mean sampling distance----
@@ -105,12 +125,24 @@ brt_package <- function(i) {
   samplemn.i[is.nan(samplemn.i)] <- NA_real_
 
   #Project the existing sampling layer directly to the prediction grid
-  samplemn.i <- project(samplemn.i,
-                        mn.i,
-                        method="bilinear") |>
-    mask(mn.i)
+  samplemn.i <- try(
+    project(samplemn.i, mn.i, method = "bilinear") |>
+      mask(mn.i),
+    silent = TRUE
+  )
 
-  stopifnot(compareGeom(samplemn.i, mn.i, lyrs=FALSE, stopOnError=FALSE))
+  if (inherits(samplemn.i, "try-error")) {
+    return(list(
+      status = "PROJECT_SAMPLING_FAILED",
+      spp = spp.i,
+      bcr = bcr.i,
+      year = year.i,
+      path = sampling.path,
+      message = as.character(samplemn.i)
+    ))
+  }
+
+  stopifnot(compareGeom(samplemn.i, mn.i, lyrs = FALSE, stopOnError = FALSE))
 
   #14. Stack again ----
   out.i <- c(mn.i, sd.i, samplemn.i)
@@ -122,28 +154,30 @@ brt_package <- function(i) {
   attr(out.i, "year") <- year.i
 
   #17. Make folders as needed-----
-  if (!(file.exists(file.path(root, "output", "5.0", "11_packaged", spp.i)))) {
-    dir.create(file.path(root, "output", "5.0", "11_packaged", spp.i))
-  }
+  output.dir <- file.path(root, "output", "5.0", "11_packaged", spp.i, bcr.i)
+  dir.create(output.dir, recursive = TRUE, showWarnings = FALSE)
 
-  if (!(file.exists(file.path(root, "output", "5.0", "11_packaged", spp.i, bcr.i)))) {
-    dir.create(file.path(root, "output", "5.0", "11_packaged", spp.i, bcr.i))
-  }
+  output.path <- file.path(
+    output.dir,
+    paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
+  )
 
   #1.8 Save----
   writeRaster(
     out.i,
-    filename = file.path(
-      root,
-      "output", "5.0",
-      "11_packaged",
-      spp.i,
-      bcr.i,
-      paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
-    ),
+    filename = output.path,
     overwrite = TRUE,
     datatype = "FLT4S",
     gdal = c("COMPRESS=DEFLATE")
+  )
+
+  list(
+    status = "SUCCESS",
+    spp = spp.i,
+    bcr = bcr.i,
+    year = year.i,
+    path = output.path,
+    message = ""
   )
 }
 
@@ -216,8 +250,55 @@ tmpcl <- clusterExport(cl, c("root", "loop"))
 
 #2. Run BRT function in parallel----
 print("* Packaging *")
-if(nrow(loop) > 0){
+if (nrow(loop) > 0) {
   packaged <- parLapply(cl, X = seq_len(nrow(loop)), fun = brt_package)
+
+  statuses <- vapply(
+    packaged,
+    function(x) {
+      if (is.list(x) && !is.null(x$status)) {
+        x$status
+      } else {
+        "UNKNOWN_RESULT"
+      }
+    },
+    character(1)
+  )
+
+  cat("* Packaging result summary *\n")
+  print(table(statuses, useNA = "ifany"))
+
+  failed <- packaged[statuses != "SUCCESS"]
+  if (length(failed) > 0) {
+    cat("* First 20 failures *\n")
+    failure.table <- do.call(
+      rbind,
+      lapply(head(failed, 20), function(x) {
+        if (is.list(x) && !is.null(x$status)) {
+          data.frame(
+            status = x$status,
+            spp = x$spp,
+            bcr = x$bcr,
+            year = x$year,
+            path = x$path,
+            message = x$message,
+            stringsAsFactors = FALSE
+          )
+        } else {
+          data.frame(
+            status = "UNKNOWN_RESULT",
+            spp = NA_character_,
+            bcr = NA_character_,
+            year = NA_real_,
+            path = NA_character_,
+            message = paste(capture.output(str(x)), collapse = " "),
+            stringsAsFactors = FALSE
+          )
+        }
+      })
+    )
+    print(failure.table, row.names = FALSE)
+  }
 }
 
 #CONCLUDE####
