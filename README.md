@@ -15,7 +15,7 @@ BAM's landbird models bridge the gap between local studies and large-scale manag
 9. Calculate sampling density for each bootstrap
 10. Calculate mean and variance across bootstrapes and package
 11. Cross-validate models
-12. Calculate bootstrap-level predictor importance
+12. Calculate bootstrap-level predictor importance and partial dependence
 13. Summarize model performance & metadata
 
 ## Version 4
