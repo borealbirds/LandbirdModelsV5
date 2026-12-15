@@ -8,7 +8,7 @@
 
 # This script uses the model output from 07.Bootstrap.R to make spatial predictions for each bootstrap of each species by BCR combination.
 
-# The script requires that the "gis/SubunitStacks.R" script is run prior to build stacks of rasters for each combination of BCR and year of prediction (currently any 5-year period between 1985 and 2020).
+# The script requires that "gis/predrasters/SubunitStacks.R" is run first to build V5.0 stacks for each BCR and prediction year.
 
 # The years for prediction can be set within this script.
 
@@ -70,7 +70,7 @@ brt_predict <- function(i){
   
   #3. Load the raster stack----
   #Apparently faster than exporting, gets around requirement to wrap & unwrap
-  stack <- try(rast(file.path(root, "gis", "stacks", paste0(bcr.i, "_", year.i, ".tif"))))
+  stack <- try(rast(file.path(root, "gis", "stacks", "5.0", paste0(bcr.i, "_", year.i, ".tif"))))
   if(inherits(stack, "try-error")){ return(NULL) }
 
   #4. Reduce to just the required layers----

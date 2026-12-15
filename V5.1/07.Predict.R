@@ -8,7 +8,7 @@
 
 # This script uses the model output from 06.Bootstrap.R to make spatial predictions for each bootstrap of each species by BCR combination.
 
-# The script requires that the "gis/SubunitStacks.R" script is run prior to build stacks of rasters for each combination of BCR and year of prediction (currently any 5-year period between 1985 and 2020).
+# The script requires that "gis/predrasters/SubunitStacksV5.1.R" is run first to build template-aligned V5.1 stacks for each BCR and prediction year.
 
 # The years for prediction can be set within this script.
 
@@ -82,7 +82,7 @@ brt_predict <- function(i){
   
   #3. Load the raster stack----
   #Apparently faster than exporting, gets around requirement to wrap & unwrap
-  stack <- try(rast(file.path(root, "gis", "stacks", paste0(bcr.i, "_", year.i, ".tif"))))
+  stack <- try(rast(file.path(root, "gis", "stacks", "5.1", paste0(bcr.i, "_", year.i, ".tif"))))
   if(inherits(stack, "try-error")){ return(NULL) }
 
   #4. Reduce to just the required layers----
@@ -217,8 +217,13 @@ for(i in seq_len(nrow(loop))){
       stopifnot(nrow(bcr.prediction.i) == 1)
       template.i <- crop(template, vect(bcr.prediction.i), snap="out")
 
-      #12. Project predictions to the study area template ----
-      pred <- project(pred, template.i, method="bilinear") |> 
+      #12. Confirm predictions are already on the study-area grid ----
+      stopifnot(same.crs(pred, template.i))
+      stopifnot(all(res(pred) == res(template.i)))
+      stopifnot(all(abs(origin(pred) - origin(template.i)) < 0.0001))
+      stopifnot(compareGeom(pred, template.i, lyrs=FALSE, stopOnError=FALSE))
+
+      pred <- pred |>
         mask(template.i) |> 
         mask(vect(bcr.prediction.i))
 

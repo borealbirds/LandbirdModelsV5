@@ -32,6 +32,7 @@ library(tidyterra) #raster plotting
 
 #2. Set root path for data on google drive----
 root <- "G:/Shared drives/BAM_NationalModels5"
+dir.create(file.path(root, "gis", "stacks", "5.1", "CheckPlots"), recursive=TRUE, showWarnings=FALSE)
 
 #3. Load data packages with covariate lookup table----
 load(file.path(root, "Data", "04_NM5.1_data_stratify.Rdata"))
@@ -225,7 +226,7 @@ for(i in 1:nrow(units)){
         geom_spatraster(data=crop.i) +
         geom_sf(data=shp.i, fill=NA, colour="black", linewidth = 2)
       
-      ggsave(plot.i, filename=file.path(root, "gis", "stacks", "CheckPlots", paste0(bcr.i, "_", year.i, ".jpeg")), width=6, height=4)
+      ggsave(plot.i, filename=file.path(root, "gis", "stacks", "5.1", "CheckPlots", paste0(bcr.i, "_", year.i, ".jpeg")), width=6, height=4)
       
     }
     
@@ -254,7 +255,7 @@ for(i in 1:nrow(units)){
   stack.out <- c(meth.year.i, stack.i)
   
   #19. Save----
-  terra::writeRaster(stack.out, file.path(root, "gis", "stacks", paste0(bcr.i, "_", year.i, ".tif")), overwrite=TRUE)
+  terra::writeRaster(stack.out, file.path(root, "gis", "stacks", "5.1", paste0(bcr.i, "_", year.i, ".tif")), overwrite=TRUE)
   
   rm(rast.i, stack.i, stack.out, crop.i, shp.i)
   
@@ -266,7 +267,7 @@ for(i in 1:nrow(units)){
 }
 
 #21. Check they're all there----
-files.stack <- data.frame(file=list.files(file.path(root, "gis", "stacks"), pattern="*.tif")) |> 
+files.stack <- data.frame(file=list.files(file.path(root, "gis", "stacks", "5.1"), pattern="*.tif")) |> 
   separate(file, into=c("bcr", "year", "tif"), remove=FALSE) |>
   mutate(year = as.numeric(year),
          country = str_sub(bcr, 1, 3),
@@ -283,7 +284,7 @@ for(i in 1:nrow(files.stack)){
   bcr.i <- files.stack$bcr[i]
   year.i <- files.stack$year[i]
   
-  stack.i <- try(rast(file.path(root, "gis", "stacks", paste0(bcr.i, "_", year.i, ".tif"))))
+  stack.i <- try(rast(file.path(root, "gis", "stacks", "5.1", paste0(bcr.i, "_", year.i, ".tif"))))
   
   if(inherits(stack.i, "try-error")){corrupt <- rbind(corrupt, files.stack[i,])} 
   

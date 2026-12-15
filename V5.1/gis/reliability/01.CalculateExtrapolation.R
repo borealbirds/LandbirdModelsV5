@@ -107,7 +107,7 @@ calc_extrapolation <- function(i){
     dplyr::filter(use==TRUE) 
   
   #3. Create target dataframe of prediction raster values----
-  target <- rast(file.path(root, "gis", "stacks", paste0(bcr.i, "_", year.i, ".tif"))) |> 
+  target <- rast(file.path(root, "gis", "stacks", "5.1", paste0(bcr.i, "_", year.i, ".tif"))) |> 
     as.data.frame(xy=TRUE) |> 
     dplyr::select(c("x", "y", all_of(covlist.i$cov))) |> 
     data.frame()
