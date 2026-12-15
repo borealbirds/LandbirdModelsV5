@@ -23,177 +23,125 @@
 #PREAMBLE############################
 
 #1. Load packages----
+print("* Loading packages on master *")
 library(tidyverse)
 library(gbm)
 library(parallel)
 
-#2. Set paths----
-root <- Sys.getenv(
-  "BAM_ROOT",
-  unset = "G:/Shared drives/BAM_NationalModels5"
-)
-input <- Sys.getenv(
-  "BAM_BOOTSTRAP_DIR",
-  unset = file.path(root, "output", "5.0", "06_bootstraps")
-)
-output <- Sys.getenv(
-  "BAM_PREDICTOR_OUTPUT_DIR",
-  unset = file.path(root, "output", "5.0", "13_predictor_importance")
-)
-manifest_file <- file.path(output, "bam_model_products_manifest_v5.csv")
+#2. Determine if on local or cluster----
+cc <- FALSE
 
-if (!dir.exists(input)) {
-  stop("Bootstrap-model directory not found: ", input)
+#3. Set nodes for local vs cluster----
+if (cc) {
+  cores <- suppressWarnings(as.integer(Sys.getenv("SLURM_CPUS_PER_TASK")))
+  if (is.na(cores) || cores < 1) {
+    cores <- 48
+  }
+}
+if (!cc) {
+  cores <- 4
 }
 
+#4. Create and register clusters----
+print("* Creating clusters *")
+print(table(cores))
+cl <- makePSOCKcluster(cores, type = "PSOCK")
+length(clusterCall(cl, function() Sys.info()[c("nodename", "machine")]))
+
+#5. Set root path----
+print("* Setting root file path *")
+if (cc) {
+  root <- "/scratch/ecknight/NationalModels"
+}
+if (!cc) {
+  root <- "G:/Shared drives/BAM_NationalModels5"
+}
+
+input <- file.path(root, "output", "5.0", "06_bootstraps")
+output <- file.path(root, "output", "5.0", "13_predictor_importance")
 dir.create(output, recursive = TRUE, showWarnings = FALSE)
 
-#3. Set extraction options----
-schema_version <- 1L
+#6. Set partial-dependence options----
+pd.resolution <- 100L
+schema.version <- 1L
 
-pd_resolution <- suppressWarnings(
-  as.integer(Sys.getenv("BAM_PD_RESOLUTION", unset = "100"))
-)
-
-if (is.na(pd_resolution) || pd_resolution < 2) {
-  stop("BAM_PD_RESOLUTION must be an integer of at least 2.")
-}
-
-overwrite <- tolower(
-  Sys.getenv("BAM_OVERWRITE", unset = "false")
-) %in% c("1", "true", "yes")
-
-#4. Prepare predictor metadata----
-predictor_lookup <- BAMexploreR::predictor_metadata |>
+#7. Prepare predictor metadata----
+predictor.lookup <- BAMexploreR::predictor_metadata |>
   dplyr::filter(version == "v5") |>
   dplyr::select(predictor, predictor_class) |>
   distinct() |>
   mutate(predictor_key = tolower(predictor))
 
-if (anyDuplicated(predictor_lookup$predictor_key)) {
+if (anyDuplicated(predictor.lookup$predictor_key)) {
   stop("V5 predictor metadata contains case-insensitive duplicate names.")
 }
 
-#INDEX MODEL FILES###################
+#8. Load packages on clusters----
+print("* Loading packages on workers *")
+tmpcl <- clusterEvalQ(cl, library(tidyverse))
+tmpcl <- clusterEvalQ(cl, library(gbm))
 
-#1. Parse one model-file name----
-parse_model_file <- function(model_file) {
-  file_stem <- tools::file_path_sans_ext(basename(model_file))
-  file_parts <- strsplit(file_stem, "_", fixed = TRUE)[[1]]
-
-  if (length(file_parts) < 2) {
-    stop("Could not parse species and region from: ", model_file)
-  }
-
-  data.frame(
-    model_file = model_file,
-    spp = file_parts[length(file_parts) - 1],
-    bcr = file_parts[length(file_parts)],
-    stringsAsFactors = FALSE
-  )
-}
-
-#2. Index model files and outputs----
-model_files <- list.files(
-  input,
-  pattern = "\\.RData$",
-  recursive = TRUE,
-  full.names = TRUE,
-  ignore.case = TRUE
-)
-
-if (length(model_files) == 0) {
-  stop("No bootstrap-model files were found in: ", input)
-}
-
-model_index <- lapply(model_files, parse_model_file) |>
-  bind_rows() |>
-  arrange(spp, bcr) |>
-  mutate(
-    output_file = file.path(output, spp, paste0(spp, "_", bcr, ".rds"))
-  )
-
-duplicate_models <- model_index |>
-  count(spp, bcr) |>
-  dplyr::filter(n > 1)
-
-if (nrow(duplicate_models) > 0) {
-  stop("Multiple bootstrap-model files were found for a species-region.")
-}
-
-invisible(lapply(
-  unique(dirname(model_index$output_file)),
-  dir.create,
-  recursive = TRUE,
-  showWarnings = FALSE
-))
-
-model_tasks <- lapply(
-  seq_len(nrow(model_index)),
-  function(i) as.list(model_index[i, , drop = FALSE])
-)
-
-#EXTRACTION FUNCTIONS################
+#FUNCTIONS###########################
 
 #1. Match native predictor names to V5 metadata----
-match_predictor_metadata <- function(predictors, predictor_lookup) {
-  metadata_rows <- match(
+match_predictor_metadata <- function(predictors, predictor.lookup) {
+  metadata.rows <- match(
     tolower(predictors),
-    predictor_lookup$predictor_key
+    predictor.lookup$predictor_key
   )
 
-  if (anyNA(metadata_rows)) {
-    missing_predictors <- unique(predictors[is.na(metadata_rows)])
+  if (anyNA(metadata.rows)) {
+    missing.predictors <- unique(predictors[is.na(metadata.rows)])
     stop(
       "Missing predictor metadata for: ",
-      paste(missing_predictors, collapse = ", ")
+      paste(missing.predictors, collapse = ", ")
     )
   }
 
   data.frame(
-    predictor = predictor_lookup$predictor[metadata_rows],
-    predictor_class = predictor_lookup$predictor_class[metadata_rows],
+    predictor = predictor.lookup$predictor[metadata.rows],
+    predictor_class = predictor.lookup$predictor_class[metadata.rows],
     stringsAsFactors = FALSE
   )
 }
 
 #2. Extract bootstrap-level predictor importance----
 extract_model_importance <- function(
-    b.list,
-    spp,
-    bcr,
-    predictor_lookup
+  b.list,
+  spp.i,
+  bcr.i,
+  predictor.lookup
 ) {
-  native_predictors <- unique(unlist(
+  native.predictors <- unique(unlist(
     lapply(b.list, function(fit) fit$var.names),
     use.names = FALSE
   ))
 
-  importance <- lapply(seq_along(b.list), function(boot) {
-    fit <- b.list[[boot]]
-    fit_importance <- summary(fit, plotit = FALSE)
+  importance <- lapply(seq_along(b.list), function(boot.i) {
+    fit.i <- b.list[[boot.i]]
+    importance.i <- summary(fit.i, plotit = FALSE)
 
-    if (!all(c("var", "rel.inf") %in% names(fit_importance))) {
-      stop("Unexpected GBM importance columns for ", spp, "_", bcr)
+    if (!all(c("var", "rel.inf") %in% names(importance.i))) {
+      stop("Unexpected GBM importance columns for ", spp.i, "_", bcr.i)
     }
 
-    total_importance <- sum(fit_importance$rel.inf, na.rm = TRUE)
+    total.importance <- sum(importance.i$rel.inf, na.rm = TRUE)
 
-    if (!is.finite(total_importance) || total_importance <= 0) {
+    if (!is.finite(total.importance) || total.importance <= 0) {
       stop(
         "Non-positive total importance for bootstrap ",
-        boot,
+        boot.i,
         " in ",
-        spp,
+        spp.i,
         "_",
-        bcr
+        bcr.i
       )
     }
 
     data.frame(
-      boot = as.integer(boot),
-      native_predictor = as.character(fit_importance$var),
-      rel.inf = fit_importance$rel.inf / total_importance * 100,
+      boot = as.integer(boot.i),
+      native_predictor = as.character(importance.i$var),
+      rel.inf = importance.i$rel.inf / total.importance * 100,
       stringsAsFactors = FALSE
     )
   }) |>
@@ -201,7 +149,7 @@ extract_model_importance <- function(
 
   importance <- expand_grid(
     boot = seq_along(b.list),
-    native_predictor = native_predictors
+    native_predictor = native.predictors
   ) |>
     left_join(importance, by = c("boot", "native_predictor")) |>
     mutate(
@@ -209,17 +157,17 @@ extract_model_importance <- function(
       rel.inf = replace_na(rel.inf, 0)
     )
 
-  importance_metadata <- match_predictor_metadata(
+  importance.metadata <- match_predictor_metadata(
     importance$native_predictor,
-    predictor_lookup
+    predictor.lookup
   )
 
   importance <- importance |>
     mutate(
-      spp = spp,
-      bcr = bcr,
-      predictor = importance_metadata$predictor,
-      predictor_class = importance_metadata$predictor_class
+      spp = spp.i,
+      bcr = bcr.i,
+      predictor = importance.metadata$predictor,
+      predictor_class = importance.metadata$predictor_class
     ) |>
     dplyr::select(
       spp,
@@ -232,645 +180,561 @@ extract_model_importance <- function(
     arrange(boot, desc(rel.inf), predictor) |>
     as.data.frame()
 
-  duplicate_rows <- importance |>
+  duplicate.rows <- importance |>
     count(spp, bcr, boot, predictor) |>
     dplyr::filter(n > 1)
 
-  if (nrow(duplicate_rows) > 0) {
-    stop("Duplicate predictor-importance rows for ", spp, "_", bcr)
+  if (nrow(duplicate.rows) > 0) {
+    stop("Duplicate predictor-importance rows for ", spp.i, "_", bcr.i)
   }
 
-  invalid_totals <- importance |>
+  invalid.totals <- importance |>
     group_by(spp, bcr, boot) |>
     summarize(total = sum(rel.inf), .groups = "drop") |>
     dplyr::filter(abs(total - 100) > 1e-8)
 
-  if (nrow(invalid_totals) > 0) {
+  if (nrow(invalid.totals) > 0) {
     stop(
       "Relative influence does not sum to 100 for every bootstrap in ",
-      spp,
+      spp.i,
       "_",
-      bcr
+      bcr.i
     )
   }
 
-  importance
+  return(importance)
 }
 
 #3. Extract one native partial-dependence curve----
-extract_native_curve <- function(fit, predictor, boot, pd_resolution) {
-  predictor_index <- match(predictor, fit$var.names)
+extract_native_curve <- function(fit.i, predictor.i, boot.i, pd.resolution) {
+  predictor.index <- match(predictor.i, fit.i$var.names)
 
-  if (is.na(predictor_index)) {
-    stop("Predictor not found in bootstrap model: ", predictor)
+  if (is.na(predictor.index)) {
+    stop("Predictor not found in bootstrap model: ", predictor.i)
   }
 
-  predictor_levels <- fit$var.levels[[predictor_index]]
-  curve_resolution <- pd_resolution
+  predictor.levels <- fit.i$var.levels[[predictor.index]]
+  curve.resolution <- pd.resolution
 
   if (
-    tolower(predictor) == "year" &&
-      is.numeric(predictor_levels)
+    tolower(predictor.i) == "year" &&
+      is.numeric(predictor.levels)
   ) {
-    year_bounds <- range(predictor_levels, na.rm = TRUE)
-    curve_resolution <- max(
+    year.bounds <- range(predictor.levels, na.rm = TRUE)
+    curve.resolution <- max(
       1L,
-      as.integer(round(diff(year_bounds))) + 1L
+      as.integer(round(diff(year.bounds))) + 1L
     )
   }
 
-  curve <- plot.gbm(
-    fit,
-    i.var = predictor_index,
+  curve.i <- plot.gbm(
+    fit.i,
+    i.var = predictor.index,
     type = "link",
     return.grid = TRUE,
-    continuous.resolution = curve_resolution
+    continuous.resolution = curve.resolution
   )
 
-  covariate_type <- if (is.factor(curve[[1]])) {
+  covariate.type <- if (is.factor(curve.i[[1]])) {
     "categorical"
   } else {
     "continuous"
   }
 
-  if (anyNA(curve[[1]]) || any(!is.finite(curve$y))) {
+  if (anyNA(curve.i[[1]]) || any(!is.finite(curve.i$y))) {
     stop(
       "Non-finite partial-dependence values for bootstrap ",
-      boot,
+      boot.i,
       ", predictor ",
-      predictor
+      predictor.i
     )
   }
 
-  list(
-    boot = as.integer(boot),
-    covariate_type = covariate_type,
-    x = curve[[1]],
-    y = as.numeric(curve$y)
-  )
+  return(list(
+    boot = as.integer(boot.i),
+    covariate_type = covariate.type,
+    x = curve.i[[1]],
+    y = as.numeric(curve.i$y)
+  ))
 }
 
 #4. Align and center one predictor across bootstraps----
 align_predictor_curves <- function(
-    native_curves,
-    native_predictor,
-    spp,
-    bcr,
-    predictor_lookup,
-    pd_resolution
+  native.curves,
+  native.predictor,
+  spp.i,
+  bcr.i,
+  predictor.lookup,
+  pd.resolution
 ) {
-  curve_types <- unique(vapply(
-    native_curves,
-    function(curve) curve$covariate_type,
+  curve.types <- unique(vapply(
+    native.curves,
+    function(curve.i) curve.i$covariate_type,
     character(1)
   ))
 
-  if (length(curve_types) != 1) {
+  if (length(curve.types) != 1) {
     stop(
       "Inconsistent predictor types for ",
-      native_predictor,
+      native.predictor,
       " in ",
-      spp,
+      spp.i,
       "_",
-      bcr
+      bcr.i
     )
   }
 
-  covariate_type <- curve_types[[1]]
+  covariate.type <- curve.types[[1]]
 
-  if (covariate_type == "continuous") {
-    curve_bounds <- do.call(rbind, lapply(native_curves, function(curve) {
-      range(as.numeric(curve$x), na.rm = TRUE)
-    }))
+  if (covariate.type == "continuous") {
+    curve.bounds <- do.call(
+      rbind,
+      lapply(native.curves, function(curve.i) {
+        range(as.numeric(curve.i$x), na.rm = TRUE)
+      })
+    )
 
-    common_lower <- max(curve_bounds[, 1])
-    common_upper <- min(curve_bounds[, 2])
+    common.lower <- max(curve.bounds[, 1])
+    common.upper <- min(curve.bounds[, 2])
 
-    if (common_lower > common_upper) {
+    if (common.lower > common.upper) {
       stop(
         "No common partial-dependence range for ",
-        native_predictor,
+        native.predictor,
         " in ",
-        spp,
+        spp.i,
         "_",
-        bcr
+        bcr.i
       )
     }
 
-    if (tolower(native_predictor) == "year") {
-      common_lower <- ceiling(common_lower)
-      common_upper <- floor(common_upper)
+    if (tolower(native.predictor) == "year") {
+      common.lower <- ceiling(common.lower)
+      common.upper <- floor(common.upper)
 
-      if (common_lower > common_upper) {
-        stop("No common integer years for ", spp, "_", bcr)
+      if (common.lower > common.upper) {
+        stop("No common integer years for ", spp.i, "_", bcr.i)
       }
 
-      common_grid <- seq(common_lower, common_upper, by = 1)
-    } else if (common_lower == common_upper) {
-      common_grid <- common_lower
+      common.grid <- seq(common.lower, common.upper, by = 1)
+    } else if (common.lower == common.upper) {
+      common.grid <- common.lower
     } else {
-      common_grid <- seq(
-        common_lower,
-        common_upper,
-        length.out = pd_resolution
+      common.grid <- seq(
+        common.lower,
+        common.upper,
+        length.out = pd.resolution
       )
     }
 
-    aligned_curves <- lapply(native_curves, function(curve) {
-      curve_data <- data.frame(
-        x = as.numeric(curve$x),
-        y = curve$y
+    aligned.curves <- lapply(native.curves, function(curve.i) {
+      curve.data <- data.frame(
+        x = as.numeric(curve.i$x),
+        y = curve.i$y
       ) |>
         group_by(x) |>
         summarize(y = mean(y), .groups = "drop") |>
         arrange(x)
 
-      if (nrow(curve_data) == 1) {
-        aligned_y <- rep(curve_data$y, length(common_grid))
+      if (nrow(curve.data) == 1) {
+        aligned.y <- rep(curve.data$y, length(common.grid))
       } else {
-        aligned_y <- approx(
-          x = curve_data$x,
-          y = curve_data$y,
-          xout = common_grid,
+        aligned.y <- approx(
+          x = curve.data$x,
+          y = curve.data$y,
+          xout = common.grid,
           rule = 2,
           ties = mean
         )$y
       }
 
       list(
-        boot = curve$boot,
-        x = common_grid,
-        y = aligned_y
+        boot = curve.i$boot,
+        x = common.grid,
+        y = aligned.y
       )
     })
   } else {
-    curve_levels <- lapply(
-      native_curves,
-      function(curve) as.character(curve$x)
+    curve.levels <- lapply(
+      native.curves,
+      function(curve.i) as.character(curve.i$x)
     )
-    common_grid <- Reduce(intersect, curve_levels)
+    common.grid <- Reduce(intersect, curve.levels)
 
-    if (length(common_grid) == 0) {
+    if (length(common.grid) == 0) {
       stop(
         "No common categorical levels for ",
-        native_predictor,
+        native.predictor,
         " in ",
-        spp,
+        spp.i,
         "_",
-        bcr
+        bcr.i
       )
     }
 
-    aligned_curves <- lapply(native_curves, function(curve) {
-      curve_x <- as.character(curve$x)
-      grid_rows <- match(common_grid, curve_x)
+    aligned.curves <- lapply(native.curves, function(curve.i) {
+      curve.x <- as.character(curve.i$x)
+      grid.rows <- match(common.grid, curve.x)
 
-      if (anyNA(grid_rows)) {
+      if (anyNA(grid.rows)) {
         stop(
           "Could not align categorical levels for ",
-          native_predictor,
+          native.predictor,
           " in ",
-          spp,
+          spp.i,
           "_",
-          bcr
+          bcr.i
         )
       }
 
       list(
-        boot = curve$boot,
-        x = common_grid,
-        y = curve$y[grid_rows]
+        boot = curve.i$boot,
+        x = common.grid,
+        y = curve.i$y[grid.rows]
       )
     })
   }
 
-  predictor_metadata <- match_predictor_metadata(
-    native_predictor,
-    predictor_lookup
+  predictor.metadata <- match_predictor_metadata(
+    native.predictor,
+    predictor.lookup
   )
 
-  partial_dependence <- lapply(aligned_curves, function(curve) {
-    centered_y <- curve$y - mean(curve$y)
+  partial.dependence <- lapply(aligned.curves, function(curve.i) {
+    centered.y <- curve.i$y - mean(curve.i$y)
 
     data.frame(
-      spp = spp,
-      bcr = bcr,
-      boot = curve$boot,
-      predictor = predictor_metadata$predictor,
-      predictor_class = predictor_metadata$predictor_class,
-      covariate_type = covariate_type,
-      grid_index = seq_along(curve$x),
-      covariate_value = as.character(curve$x),
-      pd_link = curve$y,
-      pd_centered = centered_y,
+      spp = spp.i,
+      bcr = bcr.i,
+      boot = curve.i$boot,
+      predictor = predictor.metadata$predictor,
+      predictor_class = predictor.metadata$predictor_class,
+      covariate_type = covariate.type,
+      grid_index = seq_along(curve.i$x),
+      covariate_value = as.character(curve.i$x),
+      pd_link = curve.i$y,
+      pd_centered = centered.y,
       stringsAsFactors = FALSE
     )
   }) |>
     bind_rows()
 
-  partial_dependence
+  return(partial.dependence)
 }
 
 #5. Extract all partial-dependence curves for one model file----
 extract_model_partial_dependence <- function(
-    b.list,
-    spp,
-    bcr,
-    predictor_lookup,
-    pd_resolution
+  b.list,
+  spp.i,
+  bcr.i,
+  predictor.lookup,
+  pd.resolution
 ) {
-  native_predictors <- unique(unlist(
-    lapply(b.list, function(fit) fit$var.names),
+  native.predictors <- unique(unlist(
+    lapply(b.list, function(fit.i) fit.i$var.names),
     use.names = FALSE
   ))
 
-  partial_dependence <- lapply(native_predictors, function(native_predictor) {
-    bootstrap_rows <- which(vapply(
+  partial.dependence <- lapply(native.predictors, function(native.predictor) {
+    bootstrap.rows <- which(vapply(
       b.list,
-      function(fit) native_predictor %in% fit$var.names,
+      function(fit.i) native.predictor %in% fit.i$var.names,
       logical(1)
     ))
 
-    native_curves <- lapply(bootstrap_rows, function(boot) {
+    native.curves <- lapply(bootstrap.rows, function(boot.i) {
       extract_native_curve(
-        fit = b.list[[boot]],
-        predictor = native_predictor,
-        boot = boot,
-        pd_resolution = pd_resolution
+        fit.i = b.list[[boot.i]],
+        predictor.i = native.predictor,
+        boot.i = boot.i,
+        pd.resolution = pd.resolution
       )
     })
 
     align_predictor_curves(
-      native_curves = native_curves,
-      native_predictor = native_predictor,
-      spp = spp,
-      bcr = bcr,
-      predictor_lookup = predictor_lookup,
-      pd_resolution = pd_resolution
+      native.curves = native.curves,
+      native.predictor = native.predictor,
+      spp.i = spp.i,
+      bcr.i = bcr.i,
+      predictor.lookup = predictor.lookup,
+      pd.resolution = pd.resolution
     )
   }) |>
     bind_rows() |>
     arrange(predictor, boot, grid_index) |>
     as.data.frame()
 
-  duplicate_rows <- partial_dependence |>
+  duplicate.rows <- partial.dependence |>
     count(spp, bcr, boot, predictor, grid_index) |>
     dplyr::filter(n > 1)
 
-  if (nrow(duplicate_rows) > 0) {
-    stop("Duplicate partial-dependence rows for ", spp, "_", bcr)
+  if (nrow(duplicate.rows) > 0) {
+    stop("Duplicate partial-dependence rows for ", spp.i, "_", bcr.i)
   }
 
-  invalid_centers <- partial_dependence |>
+  invalid.centers <- partial.dependence |>
     group_by(spp, bcr, boot, predictor) |>
     summarize(center = mean(pd_centered), .groups = "drop") |>
     dplyr::filter(!is.finite(center) | abs(center) > 1e-10)
 
-  if (nrow(invalid_centers) > 0) {
-    stop("Partial-dependence curves were not centered for ", spp, "_", bcr)
+  if (nrow(invalid.centers) > 0) {
+    stop("Partial-dependence curves were not centered for ", spp.i, "_", bcr.i)
   }
 
-  partial_dependence
+  return(partial.dependence)
 }
 
-#6. Check whether an existing species-region product is current----
-check_existing_product <- function(
-    model_file,
-    output_file,
-    schema_version,
-    pd_resolution,
-    overwrite
-) {
-  if (overwrite || !file.exists(output_file)) {
-    return(NULL)
-  }
+#6. Extract and save one species-region product----
+brt_products <- function(i) {
+  spp.i <- loop$spp[i]
+  bcr.i <- loop$bcr[i]
+  model.path <- loop$path[i]
+  output.dir <- file.path(output, spp.i)
+  output.path <- file.path(output.dir, paste0(spp.i, "_", bcr.i, ".rds"))
 
-  if (file.info(output_file)$mtime < file.info(model_file)$mtime) {
-    return(NULL)
-  }
+  product.i <- try(
+    {
+      model.env <- new.env(parent = emptyenv())
+      loaded.objects <- load(model.path, envir = model.env)
 
-  product <- tryCatch(
-    readRDS(output_file),
-    error = function(e) NULL
-  )
+      if (!"b.list" %in% loaded.objects) {
+        stop("Expected object `b.list` was not found.")
+      }
 
-  if (
-    is.null(product) ||
-      !is.list(product) ||
-      !all(
-        c("metadata", "predictor_importance", "partial_dependence") %in%
-          names(product)
-      ) ||
-      !identical(
-        as.integer(product$metadata$schema_version),
-        as.integer(schema_version)
-      ) ||
-      !identical(
-        as.integer(product$metadata$pd_resolution),
-        as.integer(pd_resolution)
+      b.list <- model.env[["b.list"]]
+
+      if (!is.list(b.list) || length(b.list) != 32) {
+        stop("Expected 32 bootstrap models.")
+      }
+
+      null.bootstraps <- which(vapply(b.list, is.null, logical(1)))
+
+      if (length(null.bootstraps) > 0) {
+        stop(
+          "NULL bootstrap models: ",
+          paste(null.bootstraps, collapse = ", ")
+        )
+      }
+
+      importance.i <- extract_model_importance(
+        b.list = b.list,
+        spp.i = spp.i,
+        bcr.i = bcr.i,
+        predictor.lookup = predictor.lookup
       )
-  ) {
-    return(NULL)
-  }
 
-  product
-}
+      partial.i <- extract_model_partial_dependence(
+        b.list = b.list,
+        spp.i = spp.i,
+        bcr.i = bcr.i,
+        predictor.lookup = predictor.lookup,
+        pd.resolution = pd.resolution
+      )
 
-#7. Save one species-region product atomically----
-save_model_product <- function(product, output_file) {
-  dir.create(dirname(output_file), recursive = TRUE, showWarnings = FALSE)
+      model.info <- file.info(model.path)
 
-  temporary_file <- tempfile(
-    pattern = paste0(basename(output_file), "."),
-    tmpdir = dirname(output_file),
-    fileext = ".tmp"
+      out.i <- list(
+        metadata = list(
+          schema_version = schema.version,
+          version = "v5",
+          spp = spp.i,
+          bcr = bcr.i,
+          source_model = normalizePath(
+            model.path,
+            winslash = "/",
+            mustWork = TRUE
+          ),
+          source_model_modified_utc = format(
+            model.info$mtime,
+            tz = "UTC",
+            usetz = TRUE
+          ),
+          created_utc = format(Sys.time(), tz = "UTC", usetz = TRUE),
+          n_bootstraps = length(b.list),
+          pd_resolution = pd.resolution,
+          pd_scale = "link",
+          pd_centering = "unweighted mean over common bootstrap grid",
+          pd_common_grid = "intersection of bootstrap ranges or levels",
+          pd_interpolation = "linear",
+          gbm_version = as.character(utils::packageVersion("gbm"))
+        ),
+        predictor_importance = importance.i,
+        partial_dependence = partial.i
+      )
+
+      dir.create(output.dir, recursive = TRUE, showWarnings = FALSE)
+      saveRDS(out.i, file = output.path, compress = "gzip")
+
+      list(
+        status = "SUCCESS",
+        spp = spp.i,
+        bcr = bcr.i,
+        path = output.path,
+        message = ""
+      )
+    },
+    silent = TRUE
   )
 
-  on.exit({
-    if (file.exists(temporary_file)) {
-      unlink(temporary_file)
-    }
-  }, add = TRUE)
-
-  saveRDS(product, file = temporary_file, compress = "gzip")
-
-  moved <- file.rename(temporary_file, output_file)
-
-  if (!moved) {
-    copied <- file.copy(
-      from = temporary_file,
-      to = output_file,
-      overwrite = TRUE
-    )
-
-    if (!copied) {
-      stop("Could not replace output file: ", output_file)
+  if (inherits(product.i, "try-error")) {
+    if (file.exists(output.path)) {
+      unlink(output.path)
     }
 
-    unlink(temporary_file)
-  }
-
-  invisible(output_file)
-}
-
-#8. Extract and save one species-region product----
-process_model <- function(
-    task,
-    predictor_lookup,
-    schema_version,
-    pd_resolution,
-    overwrite
-) {
-  existing_product <- check_existing_product(
-    model_file = task$model_file,
-    output_file = task$output_file,
-    schema_version = schema_version,
-    pd_resolution = pd_resolution,
-    overwrite = overwrite
-  )
-
-  if (!is.null(existing_product)) {
-    return(data.frame(
-      spp = task$spp,
-      bcr = task$bcr,
-      model_file = task$model_file,
-      output_file = task$output_file,
-      status = "SKIPPED",
-      n_importance_rows = nrow(existing_product$predictor_importance),
-      n_partial_dependence_rows = nrow(existing_product$partial_dependence),
-      error = NA_character_,
-      stringsAsFactors = FALSE
+    return(list(
+      status = "FAILED",
+      spp = spp.i,
+      bcr = bcr.i,
+      path = model.path,
+      message = as.character(product.i)
     ))
   }
 
-  model_env <- new.env(parent = emptyenv())
-  loaded_objects <- load(task$model_file, envir = model_env)
+  return(product.i)
+}
 
-  if (!"b.list" %in% loaded_objects) {
-    stop("Expected object `b.list` was not found in: ", task$model_file)
-  }
+#INVENTORY###########################
 
-  b.list <- model_env[["b.list"]]
+#1. Get the list of bootstrap models----
+model.files <- list.files(
+  input,
+  pattern = "\\.RData$",
+  recursive = TRUE,
+  full.names = TRUE,
+  ignore.case = TRUE
+)
 
-  if (!is.list(b.list) || length(b.list) != 32) {
-    stop("Expected 32 bootstrap models in: ", task$model_file)
-  }
+if (length(model.files) == 0) {
+  stop("No bootstrap-model files were found in: ", input)
+}
 
-  null_bootstraps <- which(vapply(b.list, is.null, logical(1)))
+modelled <- data.frame(
+  path = model.files,
+  file = basename(model.files)
+) |>
+  separate(
+    file,
+    into = c("spp", "bcr", "filetype"),
+    sep = "[_\\.]",
+    remove = FALSE
+  ) |>
+  dplyr::select(path, spp, bcr)
 
-  if (length(null_bootstraps) > 0) {
-    stop(
-      "NULL bootstrap models in ",
-      task$model_file,
-      ": ",
-      paste(null_bootstraps, collapse = ", ")
-    )
-  }
+duplicate.models <- modelled |>
+  count(spp, bcr) |>
+  dplyr::filter(n > 1)
 
-  predictor_importance <- extract_model_importance(
-    b.list = b.list,
-    spp = task$spp,
-    bcr = task$bcr,
-    predictor_lookup = predictor_lookup
-  )
+if (nrow(duplicate.models) > 0) {
+  stop("Multiple bootstrap-model files were found for a species-region.")
+}
 
-  partial_dependence <- extract_model_partial_dependence(
-    b.list = b.list,
-    spp = task$spp,
-    bcr = task$bcr,
-    predictor_lookup = predictor_lookup,
-    pd_resolution = pd_resolution
-  )
+#2. Check which have been run----
+done.files <- list.files(
+  output,
+  pattern = "\\.rds$",
+  recursive = TRUE,
+  full.names = TRUE,
+  ignore.case = TRUE
+)
 
-  model_info <- file.info(task$model_file)
-
-  product <- list(
-    metadata = list(
-      schema_version = schema_version,
-      version = "v5",
-      spp = task$spp,
-      bcr = task$bcr,
-      source_model = normalizePath(
-        task$model_file,
-        winslash = "/",
-        mustWork = TRUE
-      ),
-      source_model_modified_utc = format(
-        model_info$mtime,
-        tz = "UTC",
-        usetz = TRUE
-      ),
-      created_utc = format(Sys.time(), tz = "UTC", usetz = TRUE),
-      n_bootstraps = length(b.list),
-      pd_resolution = pd_resolution,
-      pd_scale = "link",
-      pd_centering = "unweighted mean over common bootstrap grid",
-      pd_common_grid = "intersection of bootstrap ranges or levels",
-      pd_interpolation = "linear",
-      gbm_version = as.character(utils::packageVersion("gbm"))
-    ),
-    predictor_importance = predictor_importance,
-    partial_dependence = partial_dependence
-  )
-
-  save_model_product(product, task$output_file)
-
-  data.frame(
-    spp = task$spp,
-    bcr = task$bcr,
-    model_file = task$model_file,
-    output_file = task$output_file,
-    status = "SUCCESS",
-    n_importance_rows = nrow(predictor_importance),
-    n_partial_dependence_rows = nrow(partial_dependence),
-    error = NA_character_,
-    stringsAsFactors = FALSE
+if (length(done.files) > 0) {
+  done <- data.frame(file = basename(done.files)) |>
+    separate(
+      file,
+      into = c("spp", "bcr", "filetype"),
+      sep = "[_\\.]",
+      remove = FALSE
+    ) |>
+    dplyr::select(spp, bcr)
+} else {
+  done <- data.frame(
+    spp = character(),
+    bcr = character()
   )
 }
 
-#9. Capture model-level failures without discarding completed outputs----
-process_model_safe <- function(
-    task,
-    predictor_lookup,
-    schema_version,
-    pd_resolution,
-    overwrite
-) {
-  tryCatch(
-    process_model(
-      task = task,
-      predictor_lookup = predictor_lookup,
-      schema_version = schema_version,
-      pd_resolution = pd_resolution,
-      overwrite = overwrite
-    ),
-    error = function(e) {
-      data.frame(
-        spp = task$spp,
-        bcr = task$bcr,
-        model_file = task$model_file,
-        output_file = task$output_file,
-        status = "FAILED",
-        n_importance_rows = NA_integer_,
-        n_partial_dependence_rows = NA_integer_,
-        error = conditionMessage(e),
-        stringsAsFactors = FALSE
-      )
-    }
-  )
-}
+#3. Make the todo list----
+loop <- modelled |>
+  anti_join(done, by = c("spp", "bcr")) |>
+  arrange(spp, bcr)
 
 #EXTRACT MODEL PRODUCTS##############
 
-#1. Set worker count----
-worker_value <- Sys.getenv(
-  "BAM_N_WORKERS",
-  unset = Sys.getenv("SLURM_CPUS_PER_TASK", unset = "5")
+#1. Export objects to clusters----
+tmpcl <- clusterExport(
+  cl,
+  c(
+    "loop",
+    "output",
+    "pd.resolution",
+    "schema.version",
+    "predictor.lookup",
+    "match_predictor_metadata",
+    "extract_model_importance",
+    "extract_native_curve",
+    "align_predictor_curves",
+    "extract_model_partial_dependence",
+    "brt_products"
+  )
 )
-n_workers <- suppressWarnings(as.integer(worker_value))
 
-if (is.na(n_workers) || n_workers < 1) {
-  stop("BAM_N_WORKERS must be a positive integer.")
-}
+#2. Run extraction in parallel----
+print("* Extracting model products *")
+if (nrow(loop) > 0) {
+  products <- parLapply(cl, X = seq_len(nrow(loop)), fun = brt_products)
 
-n_workers <- min(n_workers, length(model_tasks))
-
-cat(
-  "* Extracting", length(model_tasks),
-  "species-region model products with", n_workers, "workers *\n"
-)
-
-#2. Extract files in parallel----
-if (n_workers > 1) {
-  cl <- makePSOCKcluster(n_workers, type = "PSOCK")
-
-  extraction_results <- tryCatch(
-    {
-      invisible(clusterEvalQ(cl, {
-        library(tidyverse)
-        library(gbm)
-      }))
-      clusterExport(
-        cl,
-        c(
-          "match_predictor_metadata",
-          "extract_model_importance",
-          "extract_native_curve",
-          "align_predictor_curves",
-          "extract_model_partial_dependence",
-          "check_existing_product",
-          "save_model_product",
-          "process_model",
-          "process_model_safe",
-          "predictor_lookup",
-          "schema_version",
-          "pd_resolution",
-          "overwrite"
-        )
-      )
-      parLapplyLB(
-        cl,
-        model_tasks,
-        process_model_safe,
-        predictor_lookup = predictor_lookup,
-        schema_version = schema_version,
-        pd_resolution = pd_resolution,
-        overwrite = overwrite
-      )
+  statuses <- vapply(
+    products,
+    function(x) {
+      if (is.list(x) && !is.null(x$status)) {
+        x$status
+      } else {
+        "UNKNOWN_RESULT"
+      }
     },
-    finally = stopCluster(cl)
+    character(1)
   )
-} else {
-  extraction_results <- lapply(
-    model_tasks,
-    process_model_safe,
-    predictor_lookup = predictor_lookup,
-    schema_version = schema_version,
-    pd_resolution = pd_resolution,
-    overwrite = overwrite
-  )
+
+  cat("* Model-product result summary *\n")
+  print(table(statuses, useNA = "ifany"))
+
+  failed <- products[statuses != "SUCCESS"]
+  if (length(failed) > 0) {
+    cat("* First 20 failures *\n")
+    failure.table <- do.call(
+      rbind,
+      lapply(head(failed, 20), function(x) {
+        if (is.list(x) && !is.null(x$status)) {
+          data.frame(
+            status = x$status,
+            spp = x$spp,
+            bcr = x$bcr,
+            path = x$path,
+            message = x$message,
+            stringsAsFactors = FALSE
+          )
+        } else {
+          data.frame(
+            status = "UNKNOWN_RESULT",
+            spp = NA_character_,
+            bcr = NA_character_,
+            path = NA_character_,
+            message = paste(capture.output(str(x)), collapse = " "),
+            stringsAsFactors = FALSE
+          )
+        }
+      })
+    )
+    print(failure.table, row.names = FALSE)
+  }
 }
 
-extraction_manifest <- extraction_results |>
-  bind_rows() |>
-  arrange(spp, bcr)
+#CONCLUDE############################
 
-rm(extraction_results)
-gc()
+#1. Close clusters----
+print("* Shutting down clusters *")
+stopCluster(cl)
 
-#VALIDATE AND SAVE###################
-
-#1. Save the extraction manifest----
-readr::write_csv(extraction_manifest, manifest_file, na = "")
-
-#2. Report and stop on model-level failures----
-print(table(extraction_manifest$status, useNA = "ifany"))
-
-failed_models <- extraction_manifest |>
-  dplyr::filter(status == "FAILED")
-
-if (nrow(failed_models) > 0) {
-  failure_messages <- paste0(
-    failed_models$spp,
-    "_",
-    failed_models$bcr,
-    ": ",
-    failed_models$error
-  )
-
-  stop(
-    nrow(failed_models),
-    " species-region products failed. First failures: ",
-    paste(head(failure_messages, 10), collapse = " | ")
-  )
+if (cc) {
+  q()
 }
-
-#3. Confirm that every indexed model has a product----
-missing_products <- extraction_manifest |>
-  dplyr::filter(!file.exists(output_file))
-
-if (nrow(missing_products) > 0) {
-  stop("One or more species-region output files are missing.")
-}
-
-print(paste("Model-product manifest saved to", manifest_file))
