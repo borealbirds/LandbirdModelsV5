@@ -109,9 +109,18 @@ brt_truncate <- function(i){
   }
   
   #4. Read in the predictions----
-  rast.i <- try(rast(files.i$predpath))
+  rast.i <- try(rast(files.i$predpath), silent=TRUE)
   
-  if(inherits(rast.i, "try-error")){return(NULL)}
+  if(inherits(rast.i, "try-error")){
+    return(list(
+      status="READ_FAILED",
+      spp=spp.i,
+      bcr=bcr.i,
+      year=year.i,
+      path=files.i$predpath,
+      message=as.character(rast.i)
+    ))
+  }
 
   stopifnot(same.crs(rast.i, template))
   stopifnot(all(res(rast.i) == res(template)))
@@ -132,7 +141,16 @@ brt_truncate <- function(i){
   mn.i <- app(truncate.i, mean, na.rm=TRUE)
   
   q99 <- global(mn.i, quantile, probs=0.999, na.rm=TRUE)[1,1]
-  if(is.na(q99)){return(NULL)}
+  if(is.na(q99)){
+    return(list(
+      status="Q99_NA",
+      spp=spp.i,
+      bcr=bcr.i,
+      year=year.i,
+      path=files.i$predpath,
+      message="The truncated prediction contained no finite values."
+    ))
+  }
   
   truncate2.i <- clamp(truncate.i, upper=q99, values=TRUE)
   rm(truncate.i)
@@ -178,21 +196,29 @@ brt_truncate <- function(i){
   attr(out.i, "year") <- year.i
   
   #12. Make folders as needed-----
-  if(!(file.exists(file.path(root, "output", "5.1", "10_truncated", spp.i)))){
-    dir.create(file.path(root, "output", "5.1", "10_truncated", spp.i))
-  }
-  
-  if(!(file.exists(file.path(root, "output", "5.1", "10_truncated", spp.i, bcr.i)))){
-    dir.create(file.path(root, "output", "5.1", "10_truncated", spp.i, bcr.i))
-  }
+  output.dir <- file.path(root, "output", "5.1", "10_truncated", spp.i, bcr.i)
+  dir.create(output.dir, recursive=TRUE, showWarnings=FALSE)
+
+  output.path <- file.path(
+    output.dir,
+    paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")
+  )
   
   #13. Save----
   writeRaster(out.i,
-              filename = file.path(root, "output", "5.1", "10_truncated", spp.i, bcr.i, paste0(spp.i, "_", bcr.i, "_", year.i, ".tif")),
+              filename = output.path,
               overwrite=TRUE,
               datatype="FLT4S",
               gdal=c("COMPRESS=DEFLATE"))
-  
+
+  list(
+    status="SUCCESS",
+    spp=spp.i,
+    bcr=bcr.i,
+    year=year.i,
+    path=output.path,
+    message=""
+  )
 }
 
 #INVENTORY#########
@@ -238,6 +264,49 @@ if(nrow(loop) > 0){
   truncated <- parLapply(cl,
                         X=seq_len(nrow(loop)),
                         fun=brt_truncate)
+
+  statuses <- vapply(
+    truncated,
+    function(x){
+      if(is.list(x) && !is.null(x$status)) x$status else "UNKNOWN_RESULT"
+    },
+    character(1)
+  )
+
+  cat("* Truncation result summary *\n")
+  print(table(statuses, useNA="ifany"))
+
+  failed <- truncated[statuses != "SUCCESS"]
+  if(length(failed) > 0){
+    cat("* First 20 failures *\n")
+    failure.table <- do.call(
+      rbind,
+      lapply(head(failed, 20), function(x){
+        if(is.list(x) && !is.null(x$status)){
+          data.frame(
+            status=x$status,
+            spp=x$spp,
+            bcr=x$bcr,
+            year=x$year,
+            path=x$path,
+            message=x$message,
+            stringsAsFactors=FALSE
+          )
+        } else {
+          data.frame(
+            status="UNKNOWN_RESULT",
+            spp=NA_character_,
+            bcr=NA_character_,
+            year=NA_real_,
+            path=NA_character_,
+            message=paste(capture.output(str(x)), collapse=" "),
+            stringsAsFactors=FALSE
+          )
+        }
+      })
+    )
+    print(failure.table, row.names=FALSE)
+  }
 }
 
 #CONCLUDE####
