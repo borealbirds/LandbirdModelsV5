@@ -162,9 +162,25 @@ rm(importance_list)
 gc()
 
 #4. Match the established bam_predictor_boot_v5 schema----
-metadata <- BAMexploreR::predictor_metadata |>
-  dplyr::filter(version == "v5") |>
-  dplyr::select(predictor, predictor_class) |>
+metadata <- read.csv(
+  file.path(
+    root,
+    "data",
+    "Lookups",
+    "covariate_metadata.csv"
+  ),
+  check.names = FALSE
+) |>
+  transmute(
+    predictor = variable,
+    predictor_class = class
+  ) |>
+  bind_rows(
+    data.frame(
+      predictor = c("Year", "Method"),
+      predictor_class = c("Time", "Method")
+    )
+  ) |>
   distinct()
 
 metadata_keys <- tolower(metadata$predictor)

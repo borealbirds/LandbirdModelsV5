@@ -66,9 +66,25 @@ pd.resolution <- 100L
 schema.version <- 1L
 
 #7. Prepare predictor metadata----
-predictor.lookup <- BAMexploreR::predictor_metadata |>
-  dplyr::filter(version == "v5") |>
-  dplyr::select(predictor, predictor_class) |>
+predictor.lookup <- read.csv(
+  file.path(
+    root,
+    "data",
+    "Lookups",
+    "covariate_metadata.csv"
+  ),
+  check.names = FALSE
+) |>
+  transmute(
+    predictor = variable,
+    predictor_class = class
+  ) |>
+  bind_rows(
+    data.frame(
+      predictor = c("Year", "Method"),
+      predictor_class = c("Time", "Method")
+    )
+  ) |>
   distinct() |>
   mutate(predictor_key = tolower(predictor))
 
